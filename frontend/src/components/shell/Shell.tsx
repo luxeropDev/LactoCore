@@ -1,0 +1,467 @@
+"use client";
+
+import {
+  Bell,
+  ChevronsLeft,
+  ChevronsRight,
+  LayoutDashboard,
+  Menu,
+  Moon,
+  Plus,
+  Search,
+  Sparkles,
+  Sun,
+  TableProperties,
+  X,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useApi } from "@/hooks/useApi";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { cx, plural } from "@/lib/format";
+import type { RegistryRow } from "@/lib/types";
+import { StatusPill } from "../ui/Badges";
+import { Brand } from "./Brand";
+import { NAV } from "./nav";
+
+function useTheme() {
+  const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
+  useEffect(() => {
+    try {
+      const t = (localStorage.getItem("boviid-theme") as "light" | "dark" | null) || "system";
+      setTheme(t);
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
+  const apply = (t: "light" | "dark" | "system") => {
+    setTheme(t);
+    try {
+      if (t === "system") {
+        localStorage.removeItem("boviid-theme");
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        localStorage.setItem("boviid-theme", t);
+        document.documentElement.setAttribute("data-theme", t);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+  return { theme, apply };
+}
+
+function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void }) {
+  const path = usePathname();
+  const { can } = useAuth();
+  return (
+    <nav className="flex h-full flex-col" aria-label="Основная навигация">
+      <div className={cx("flex h-14 items-center", collapsed ? "justify-center" : "justify-between px-4")}>
+        <Link href="/dashboard" onClick={onNavigate}>
+          <Brand collapsed={collapsed} />
+        </Link>
+      </div>
+      <div className="scroll-thin flex-1 overflow-y-auto px-3 pb-3">
+        {NAV.map((g) => {
+          const items = g.items.filter((i) => !i.perm || can(i.perm));
+          if (!items.length) return null;
+          return (
+            <div key={g.label} className="mt-4 first:mt-2">
+              {!collapsed && <div className="eyebrow mb-1.5 px-2.5">{g.label}</div>}
+              <ul className="space-y-0.5">
+                {items.map((i) => {
+                  const active = path === i.href || path.startsWith(i.href + "/");
+                  return (
+                    <li key={i.href}>
+                      <Link
+                        href={i.href}
+                        onClick={onNavigate}
+                        title={collapsed ? i.label : undefined}
+                        aria-current={active ? "page" : undefined}
+                        className={cx(
+                          "group flex h-9 items-center gap-2.5 rounded-[12px] text-[13.5px] font-medium transition-all duration-150",
+                          collapsed ? "justify-center" : "px-2.5",
+                          active ? "bg-surface text-ink shadow-sm ring-1 ring-line" : "text-ink-2 hover:bg-hover hover:text-ink",
+                        )}
+                      >
+                        <i.icon size={17} strokeWidth={1.8} className={cx(active ? "text-accent" : "text-ink-3 group-hover:text-ink-2")} />
+                        {!collapsed && <span className="truncate">{i.label}</span>}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      {onToggle && (
+        <div className="border-t border-line p-3">
+          <button className={cx("btn btn-ghost btn-sm w-full", collapsed ? "btn-icon" : "justify-start")} onClick={onToggle} aria-label="Свернуть меню">
+            {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+            {!collapsed && <span>Свернуть</span>}
+          </button>
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function GlobalSearch({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const [items, setItems] = useState<RegistryRow[]>([]);
+  const [hi, setHi] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (open) setTimeout(() => input.current?.focus(), 20);
+    else {
+      setQ("");
+      setItems([]);
+    }
+  }, [open]);
+  useEffect(() => {
+    if (!q.trim()) return setItems([]);
+    setBusy(true);
+    const t = setTimeout(async () => {
+      try {
+        setItems(await api<RegistryRow[]>("/api/animals/lookup", { query: { q, limit: 8 } }));
+        setHi(0);
+      } finally {
+        setBusy(false);
+      }
+    }, 160);
+    return () => clearTimeout(t);
+  }, [q]);
+  if (!open) return null;
+  const go = (a: RegistryRow) => {
+    setOpen(false);
+    router.push(`/animals/${a.id}`);
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex justify-center px-4 pt-[12vh]" role="dialog" aria-label="Поиск животного">
+      <div className="anim-fade absolute inset-0 bg-black/25 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
+      <div className="anim-pop relative h-fit w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-lg">
+        <div className="flex items-center gap-3 border-b border-line px-4">
+          <Search size={16} className="text-ink-3" />
+          <input
+            ref={input}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setOpen(false);
+              if (e.key === "ArrowDown") setHi((h) => Math.min(h + 1, items.length - 1));
+              if (e.key === "ArrowUp") setHi((h) => Math.max(0, h - 1));
+              if (e.key === "Enter" && items[hi]) go(items[hi]);
+            }}
+            placeholder="Найти животное: инв. №, ИНЖ, кличка…"
+            className="h-13 flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3"
+          />
+          <span className="kbd">Esc</span>
+        </div>
+        <div className="max-h-[50vh] overflow-y-auto p-1.5">
+          {!q && <div className="px-3 py-6 text-center text-[13px] text-ink-3">Введите номер или кличку. Учитываются исторические инвентарные номера.</div>}
+          {q && !busy && items.length === 0 && <div className="px-3 py-6 text-center text-[13px] text-ink-3">Ничего не найдено</div>}
+          {items.map((a, i) => (
+            <button
+              key={a.id}
+              onMouseEnter={() => setHi(i)}
+              onClick={() => go(a)}
+              className={cx("flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left", i === hi && "bg-hover")}
+            >
+              <div className="min-w-0">
+                <div className="text-[13.5px]">
+                  <span className="tnum font-semibold">№ {a.inventory_number}</span> <span className="text-ink-2">· {a.name || "без клички"}</span>
+                </div>
+                <div className="truncate text-[12px] text-ink-3">
+                  {a.inzh || a.inzh_raw || "ИНЖ не указан"} · {a.breed || "—"} · {a.group || "—"} · {a.age || "—"}
+                </div>
+              </div>
+              <StatusPill status={a.status} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Popover({ button, children, align = "right" }: { button: (toggle: () => void, open: boolean) => React.ReactNode; children: (close: () => void) => React.ReactNode; align?: "right" | "left" }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", h);
+    document.addEventListener("keydown", k);
+    return () => {
+      document.removeEventListener("mousedown", h);
+      document.removeEventListener("keydown", k);
+    };
+  }, []);
+  return (
+    <div className="relative" ref={ref}>
+      {button(() => setOpen((o) => !o), open)}
+      {open && (
+        <div className={cx("anim-pop absolute top-11 z-40 min-w-[260px] rounded-[var(--r-lg)] border border-line bg-surface p-1.5 shadow-lg", align === "right" ? "right-0" : "left-0")}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Notifications() {
+  const { can } = useAuth();
+  const r = useApi<{ counts: { active: number; expired_open: number; ending_soon: number } }>("/api/milk-safety");
+  const q = useApi<{ by_severity: Record<string, number> }>(can("quality:read") ? "/api/anomalies/summary" : null);
+  const items: { href: string; title: string; text: string; tone: string }[] = [];
+  if (r.data?.counts.active)
+    items.push({ href: "/milk-safety", title: `${r.data.counts.active} ${plural(r.data.counts.active, "животное", "животных", "животных")} с ограничением на молоко`, text: "Молоко не направлять в общий сбор", tone: "bg-warn" });
+  if (r.data?.counts.expired_open) items.push({ href: "/milk-safety", title: "Истёкшие ограничения не закрыты", text: `${r.data.counts.expired_open} — требуется решение ветврача`, tone: "bg-info" });
+  const crit = q.data?.by_severity?.critical || 0;
+  const high = q.data?.by_severity?.high || 0;
+  if (crit) items.push({ href: "/quality?severity=critical", title: `${crit} критичных проблем в данных`, text: "Дубли ИНЖ и противоречия статусов", tone: "bg-crit" });
+  if (high) items.push({ href: "/quality?severity=high", title: `${high} проблем высокой важности`, text: "Центр контроля данных", tone: "bg-warn" });
+  return (
+    <Popover
+      button={(t) => (
+        <button className="btn btn-ghost btn-icon relative" onClick={t} aria-label="Уведомления">
+          <Bell size={17} />
+          {items.length > 0 && <span className="absolute top-2 right-2 size-2 rounded-full bg-crit ring-2 ring-bg" />}
+        </button>
+      )}
+    >
+      {(close) => (
+        <div className="w-[320px]">
+          <div className="px-2.5 pt-1.5 pb-2 text-[12.5px] font-semibold">Требует внимания</div>
+          {items.length === 0 && <div className="px-2.5 pb-3 text-[13px] text-ink-3">Новых сигналов нет</div>}
+          {items.map((i) => (
+            <Link key={i.title} href={i.href} onClick={close} className="flex gap-3 rounded-[10px] px-2.5 py-2 hover:bg-hover">
+              <span className={cx("mt-1.5 size-2 shrink-0 rounded-full", i.tone)} />
+              <span>
+                <span className="block text-[13px] font-medium">{i.title}</span>
+                <span className="block text-[12px] text-ink-3">{i.text}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+function QuickActions() {
+  const { can } = useAuth();
+  const router = useRouter();
+  const actions = [
+    { label: "Осеменение", href: "/reproduction?new=1", perm: "reproduction:write" },
+    { label: "Отёл", href: "/calvings?new=1", perm: "calvings:write" },
+    { label: "Контрольная дойка", href: "/productivity?new=1", perm: "productivity:write" },
+    { label: "Перевод в группу", href: "/movements?new=1", perm: "movements:write" },
+    { label: "Ветеринарная запись", href: "/veterinary?new=1", perm: "veterinary:write" },
+    { label: "Ограничение на молоко", href: "/milk-safety?new=1", perm: "restrictions:write" },
+    { label: "Выбытие", href: "/departures?new=1", perm: "departures:write" },
+    { label: "Новое животное", href: "/animals?new=1", perm: "animals:write" },
+  ].filter((a) => can(a.perm));
+  if (!actions.length) return null;
+  return (
+    <Popover
+      button={(t) => (
+        <button className="btn btn-primary btn-sm hidden sm:inline-flex" onClick={t}>
+          <Plus size={15} /> Событие
+        </button>
+      )}
+    >
+      {(close) => (
+        <div>
+          <div className="px-2.5 pt-1.5 pb-1 text-[12px] text-ink-3">Зарегистрировать</div>
+          {actions.map((a) => (
+            <button
+              key={a.href}
+              onClick={() => {
+                close();
+                router.push(a.href);
+              }}
+              className="block w-full rounded-[10px] px-2.5 py-2 text-left text-[13.5px] hover:bg-hover"
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const router = useRouter();
+  const { theme, apply } = useTheme();
+  if (!user) return null;
+  const initials = user.full_name
+    .split(" ")
+    .map((x) => x[0])
+    .slice(0, 2)
+    .join("");
+  return (
+    <Popover
+      button={(t) => (
+        <button onClick={t} className="flex items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 hover:bg-hover" aria-label="Профиль">
+          <span className="flex size-8 items-center justify-center rounded-full bg-accent-soft text-[12px] font-semibold text-accent-soft-ink">{initials}</span>
+          <span className="hidden text-left leading-tight md:block">
+            <span className="block text-[13px] font-medium">{user.full_name}</span>
+            <span className="block text-[11.5px] text-ink-3">{user.role_labels.join(", ")}</span>
+          </span>
+        </button>
+      )}
+    >
+      {(close) => (
+        <div className="w-[260px]">
+          <div className="px-2.5 py-2">
+            <div className="text-[13.5px] font-semibold">{user.full_name}</div>
+            <div className="text-[12px] text-ink-3">
+              {user.position} · {user.username}
+            </div>
+            <div className="mt-2 inline-flex rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-accent-soft-ink">{user.role_labels.join(", ")}</div>
+          </div>
+          <div className="my-1 h-px bg-line" />
+          <div className="flex items-center justify-between px-2.5 py-1.5 text-[13px]">
+            <span className="text-ink-2">Тема</span>
+            <div className="seg">
+              {(["light", "system", "dark"] as const).map((t) => (
+                <button key={t} aria-pressed={theme === t} onClick={() => apply(t)} aria-label={t}>
+                  {t === "light" ? <Sun size={13} /> : t === "dark" ? <Moon size={13} /> : "Авто"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Link href="/settings" onClick={close} className="block rounded-[10px] px-2.5 py-2 text-[13.5px] hover:bg-hover">
+            Профиль и настройки
+          </Link>
+          <button
+            className="block w-full rounded-[10px] px-2.5 py-2 text-left text-[13.5px] text-crit hover:bg-crit-soft"
+            onClick={async () => {
+              close();
+              await logout();
+              router.replace("/login");
+            }}
+          >
+            Выйти
+          </button>
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+export function Shell({ children }: { children: React.ReactNode }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [search, setSearch] = useState(false);
+  const sys = useApi<{ data_as_of: string; last_import: { is_demo: boolean } | null }>("/api/settings/system");
+  useEffect(() => {
+    try {
+      setCollapsed(localStorage.getItem("boviid-sidebar") === "1");
+    } catch {
+      /* ignore */
+    }
+    const k = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearch(true);
+      }
+      if (e.key === "/" && !(e.target as HTMLElement).closest("input,textarea,select")) {
+        e.preventDefault();
+        setSearch(true);
+      }
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, []);
+  const toggle = () => {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem("boviid-sidebar", c ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !c;
+    });
+  };
+  const today = new Date().toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "long" });
+  return (
+    <div className="min-h-screen">
+      <aside className={cx("fixed inset-y-0 left-0 z-30 hidden border-r border-line bg-bg transition-[width] duration-200 lg:block", collapsed ? "w-[68px]" : "w-[248px]")}>
+        <Sidebar collapsed={collapsed} onToggle={toggle} />
+      </aside>
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div className="anim-fade absolute inset-0 bg-black/30" onClick={() => setDrawer(false)} />
+          <aside className="anim-pop absolute inset-y-0 left-0 w-[280px] border-r border-line bg-bg shadow-lg">
+            <button className="btn btn-ghost btn-icon absolute top-2.5 right-2" onClick={() => setDrawer(false)} aria-label="Закрыть меню">
+              <X size={17} />
+            </button>
+            <Sidebar collapsed={false} onNavigate={() => setDrawer(false)} />
+          </aside>
+        </div>
+      )}
+      <div className={cx("transition-[padding] duration-200", collapsed ? "lg:pl-[68px]" : "lg:pl-[248px]")}>
+        <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur-md">
+          <div className="flex h-14 items-center gap-2 px-4 sm:px-6">
+            <button className="btn btn-ghost btn-icon lg:hidden" onClick={() => setDrawer(true)} aria-label="Меню">
+              <Menu size={18} />
+            </button>
+            <button
+              onClick={() => setSearch(true)}
+              className="flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-[var(--r-md)] border border-line bg-surface px-3 text-[13.5px] text-ink-3 shadow-sm transition-colors hover:border-line-strong"
+            >
+              <Search size={15} />
+              <span className="flex-1 truncate text-left">Поиск животного…</span>
+              <span className="kbd hidden sm:inline">⌘K</span>
+            </button>
+            <div className="ml-auto flex items-center gap-1.5">
+              <span className="mr-2 hidden text-[12.5px] text-ink-3 xl:inline">{today}</span>
+              <QuickActions />
+              <Notifications />
+              <UserMenu />
+            </div>
+          </div>
+          {sys.data?.last_import?.is_demo && (
+            <div className="border-t border-warn/20 bg-warn-soft px-4 py-1.5 text-center text-[12px] text-warn sm:px-6">
+              Демонстрационный режим: загружены синтетические данные, повторяющие структуру кейса. Данные актуальны на{" "}
+              {new Date(sys.data.data_as_of).toLocaleDateString("ru-RU")}. Реальную книгу можно загрузить в разделе «Импорт Excel».
+            </div>
+          )}
+        </header>
+        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 pb-24 sm:px-6 lg:pb-10">{children}</main>
+      </div>
+      {/* mobile bottom navigation for the most frequent tasks */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-line bg-surface/95 backdrop-blur-md lg:hidden" aria-label="Быстрая навигация">
+        {[
+          { href: "/dashboard", label: "Главная", icon: LayoutDashboard },
+          { href: "/animals", label: "Реестр", icon: TableProperties },
+          { href: "#search", label: "Поиск", icon: Search },
+          { href: "/assistant", label: "Ассистент", icon: Sparkles },
+          { href: "#menu", label: "Меню", icon: Menu },
+        ].map((i) =>
+          i.href.startsWith("#") ? (
+            <button key={i.href} onClick={() => (i.href === "#search" ? setSearch(true) : setDrawer(true))} className="flex flex-1 flex-col items-center justify-center gap-1 text-[11px] text-ink-2">
+              <i.icon size={19} />
+              {i.label}
+            </button>
+          ) : (
+            <Link key={i.href} href={i.href} className="flex flex-1 flex-col items-center justify-center gap-1 text-[11px] text-ink-2">
+              <i.icon size={19} />
+              {i.label}
+            </Link>
+          ),
+        )}
+      </nav>
+      <GlobalSearch open={search} setOpen={setSearch} />
+    </div>
+  );
+}

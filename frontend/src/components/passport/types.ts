@@ -1,0 +1,36 @@
+import type { AnimalBrief, Calving, Identifier, Insemination, Milk, Restriction, TimelineEvent, VetRecord } from "@/lib/types";
+
+export type Passport = AnimalBrief & {
+  public_token: string;
+  sex_label: string;
+  breed_raw: string | null;
+  mother_id: number | null;
+  mother_ref_raw: string | null;
+  father: { id: number; name: string } | null;
+  father_ref_raw: string | null;
+  origin_type: string | null;
+  origin_label: string | null;
+  origin_country: string | null;
+  foreign_id: string | null;
+  arrival_date: string | null;
+  group_raw: string | null;
+  status_raw: string | null;
+  departure_date: string | null;
+  notes: string | null;
+  needs_review: boolean;
+  source: { sheet: string | null; row: number | null; job_id: number | null; raw: Record<string, unknown> | null };
+  identifiers: Identifier[];
+  mother: AnimalBrief | null;
+  reproductive_state: { code: string; label: string; detail: string | null; expected_calving?: string } | null;
+  counts: { inseminations: number; calvings: number; milk_tests: number; vet_records: number; movements: number };
+  latest_calving: Calving | null;
+  recent_inseminations: Insemination[];
+  latest_milk: Milk[];
+  latest_vet: VetRecord[];
+  active_restrictions: Restriction[];
+  alerts: { id: number; severity: string; title: string; description: string; category: string; status: string }[];
+  recent_events: TimelineEvent[];
+  offspring_count: number;
+  verify_url: string;
+  permissions: { vet: boolean; repro: boolean; edit: boolean };
+};

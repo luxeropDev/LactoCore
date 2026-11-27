@@ -1,0 +1,54 @@
+# BoviID — запуск одной командой:  docker compose up --build
+# Интерфейс: http://localhost:3000 · Swagger: http://localhost:8000/api/docs
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: boviid
+      POSTGRES_USER: boviid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-boviid}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boviid -d boviid"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://boviid:${POSTGRES_PASSWORD:-boviid}@db:5432/boviid
+      JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-in-env-file-0123456789}
+      CORS_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      FARM_NAME: ${FARM_NAME:-Молочная ферма, Северо-Казахстанская область}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      # Реальная книга: положите файл в ./data и укажите /app/data/input/<имя>.xlsx
+      SEED_IMPORT_PATH: ${SEED_IMPORT_PATH:-}
+      AI_PROVIDER: ${AI_PROVIDER:-none}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+    volumes:
+      - ./data:/app/data/input:ro
+      - imports:/app/data/imports
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://backend:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  imports:

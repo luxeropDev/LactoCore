@@ -1,0 +1,121 @@
+import { AlertTriangle, Inbox, Lock } from "lucide-react";
+import Link from "next/link";
+import { cx } from "@/lib/format";
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cx("skeleton", className)} />;
+}
+
+export function Empty({ title, text, action, icon }: { title: string; text?: React.ReactNode; action?: React.ReactNode; icon?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+      <div className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-sunken text-ink-3">{icon || <Inbox size={20} />}</div>
+      <div className="text-[14px] font-semibold">{title}</div>
+      {text && <div className="mt-1 max-w-sm text-[13px] text-ink-2">{text}</div>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function ErrorState({ error, retry }: { error: { status?: number; message: string }; retry?: () => void }) {
+  if (error.status === 403)
+    return <Empty icon={<Lock size={20} />} title="Нет доступа" text="Этот раздел недоступен для вашей роли. Права проверяются на сервере." />;
+  return (
+    <Empty
+      icon={<AlertTriangle size={20} />}
+      title="Не удалось загрузить данные"
+      text={error.message}
+      action={
+        retry && (
+          <button className="btn btn-secondary btn-sm" onClick={retry}>
+            Повторить
+          </button>
+        )
+      }
+    />
+  );
+}
+
+export function PageHeader({ title, description, actions, eyebrow }: { title: string; description?: React.ReactNode; actions?: React.ReactNode; eyebrow?: string }) {
+  return (
+    <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0">
+        {eyebrow && <div className="eyebrow mb-1">{eyebrow}</div>}
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em]">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-[13.5px] text-ink-2">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Stat({
+  label,
+  value,
+  hint,
+  tone,
+  icon,
+  href,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  tone?: "warn" | "crit" | "ok";
+  icon?: React.ReactNode;
+  href?: string;
+}) {
+  const inner = (
+    <>
+      <div className="flex items-center justify-between">
+        <span className="text-[12.5px] font-medium text-ink-2">{label}</span>
+        {icon && <span className="text-ink-3">{icon}</span>}
+      </div>
+      <div className={cx("tnum mt-2 text-[26px] leading-none font-semibold tracking-[-0.02em]", tone === "crit" && "text-crit", tone === "warn" && "text-warn")}>{value}</div>
+      {hint && <div className="mt-2 text-[12px] text-ink-3">{hint}</div>}
+    </>
+  );
+  const cls = "card card-pad block transition-[border-color,box-shadow] duration-200 hover:border-line-strong";
+  return href ? (
+    <Link href={href} className={cls}>
+      {inner}
+    </Link>
+  ) : (
+    <div className={cls}>{inner}</div>
+  );
+}
+
+export function Seg<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; className?: string }) {
+  return (
+    <div className={cx("seg", className)} role="group">
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total ? (page - 1) * pageSize + 1 : 0;
+  const to = Math.min(total, page * pageSize);
+  return (
+    <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[12.5px] text-ink-2">
+      <span className="tnum">
+        {from.toLocaleString("ru-RU")}–{to.toLocaleString("ru-RU")} из {total.toLocaleString("ru-RU")}
+      </span>
+      <div className="flex items-center gap-1">
+        <button className="btn btn-ghost btn-sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          Назад
+        </button>
+        <span className="tnum px-2">
+          {page} / {pages}
+        </span>
+        <button className="btn btn-ghost btn-sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+          Вперёд
+        </button>
+      </div>
+    </div>
+  );
+}

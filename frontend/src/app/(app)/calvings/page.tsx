@@ -1,0 +1,71 @@
+"use client";
+
+import { Suspense } from "react";
+import { CalvingDialog } from "@/components/forms/EventForms";
+import { animalCol, Journal } from "@/components/journal/Journal";
+import { Pill } from "@/components/ui/Badges";
+import type { Col } from "@/components/ui/DataTable";
+import { useAuth } from "@/lib/auth";
+import { fmtDate } from "@/lib/format";
+import type { Calving } from "@/lib/types";
+
+function Inner() {
+  const { can } = useAuth();
+  const columns: Col<Calving>[] = [
+    { id: "d", header: "Дата", meta: { width: 104 }, cell: ({ row: { original: r } }) => <span className="tnum">{fmtDate(r.date)}</span> },
+    animalCol<Calving>(),
+    { id: "l", header: "Лактация", meta: { align: "center", width: 90 }, cell: ({ row: { original: r } }) => <span className="tnum">{r.lactation_number ?? "—"}</span> },
+    {
+      id: "c",
+      header: "Ход отёла",
+      cell: ({ row: { original: r } }) => <Pill tone={r.course === "difficult" || r.course === "caesarean" ? "warn" : r.course ? "ok" : "neutral"}>{r.course_label || "не указан"}</Pill>,
+    },
+    {
+      id: "k",
+      header: "Приплод",
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {r.calf_count > 1 && <Pill tone="info">Двойня</Pill>}
+          {r.calves.map((c) => (
+            <span key={c.id} className="text-[12.5px] text-ink-2">
+              {c.sex === "M" ? "бычок" : c.sex === "F" ? "тёлочка" : "?"}
+              {c.weight_kg ? ` ${c.weight_kg} кг` : ""}
+              {c.is_alive === false ? <span className="text-crit"> (мёртв.)</span> : ""}
+              {c.inventory_number ? ` · №${c.inventory_number}` : ""}
+            </span>
+          ))}
+        </div>
+      ),
+    },
+    { id: "x", header: "Осложнения / примечание", cell: ({ row: { original: r } }) => <span className={r.complications ? "text-warn" : "text-ink-3"}>{r.complications || r.notes || "—"}</span> },
+  ];
+  return (
+    <Journal<Calving>
+      title="Отёлы"
+      description="Отёлы, номера лактаций и приплод. Двойни объединены в одно событие; записи без живого телёнка или без инв. № телёнка сохраняются."
+      endpoint="/api/calvings"
+      columns={columns}
+      canCreate={can("calvings:write")}
+      createLabel="Отёл"
+      CreateDialog={CalvingDialog}
+      extraFilters={(f, set) => (
+        <>
+          <button className={`btn btn-sm ${f.complications ? "btn-primary" : "btn-secondary"}`} onClick={() => set("complications", f.complications ? "" : "true")}>
+            С осложнениями
+          </button>
+          <button className={`btn btn-sm ${f.twins ? "btn-primary" : "btn-secondary"}`} onClick={() => set("twins", f.twins ? "" : "true")}>
+            Двойни
+          </button>
+        </>
+      )}
+    />
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense>
+      <Inner />
+    </Suspense>
+  );
+}

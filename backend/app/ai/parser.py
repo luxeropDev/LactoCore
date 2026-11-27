@@ -1,0 +1,114 @@
+"""Deterministic Russian-language intent parser (works without any external LLM)."""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+GROUP_PATTERNS = [
+    (r"раздо", "Раздой"), (r"новотел", "Новотельные"), (r"до[ий]н\w*\s*(гр\w*\.?\s*)?(№\s*)?1\b", "Дойное 1"),
+    (r"до[ий]н\w*\s*(гр\w*\.?\s*)?(№\s*)?2\b", "Дойное 2"), (r"сухост", "Сухостой"), (r"госпитал|больничн", "Госпиталь"),
+    (r"профилакт", "Профилакторий"), (r"телят", "Телята до 3 мес."), (r"3\s*[-–—]\s*6", "Тёлки 3–6 мес."),
+    (r"6\s*[-–—]\s*12", "Тёлки 6–12 мес."), (r"случн", "Тёлки случного возраста"), (r"нетел", "Нетели"),
+]
+
+
+def find_group(t: str) -> str | None:
+    for pat, name in GROUP_PATTERNS:
+        if re.search(pat, t):
+            return name
+    return None
+
+
+def find_days(t: str) -> int | None:
+    m = re.search(r"(\d+)\s*(дн|день|дня|сут)", t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d+)\s*(недел)", t)
+    if m:
+        return int(m.group(1)) * 7
+    m = re.search(r"(\d+)\s*(месяц|мес)", t)
+    if m:
+        return int(m.group(1)) * 30
+    if re.search(r"недел", t):
+        return 7
+    if re.search(r"квартал", t):
+        return 90
+    if re.search(r"полгода|пол года", t):
+        return 182
+    if re.search(r"месяц", t):
+        return 30
+    if re.search(r"\bгод\b|за год", t):
+        return 365
+    return None
+
+
+def find_year(t: str) -> int | None:
+    m = re.search(r"\b(20\d{2})\b", t)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def parse(question: str, as_of: date) -> tuple[str, dict] | None:
+    t = question.lower().replace("ё", "е").strip()
+    group = find_group(t)
+    year = find_year(t)
+    if re.search(r"текущ\w* год|этом году|в этом год|сего года", t):
+        year = as_of.year
+    if re.search(r"прошл\w* год", t):
+        year = as_of.year - 1
+    days = find_days(t)
+
+    if re.search(r"огранич|запрет\w* .*молок|выдерж|каренц|молок\w* .*лечен", t):
+        return "active_restrictions", {}
+    if re.search(r"соматич|сомк|скс\b", t):
+        m = re.search(r"(\d{3,4})", t)
+        return "high_scc", {"threshold": int(m.group(1))} if m and 50 <= int(m.group(1)) <= 5000 and not year else {}
+    if re.search(r"оплодотвор|стельност\w* .*(процент|доля|коэфф)|результативност", t):
+        return "conception_rate", {"year": year}
+    if re.search(r"осеменен|осеменили", t) and re.search(r"сколько|количеств|число|скольк", t):
+        return "insemination_count", {"year": year}
+    if re.search(r"бык|производител", t) and re.search(r"использ|чаще|популяр|сколько", t):
+        return "bull_usage", {"year": year}
+    if re.search(r"осложн|тяжел\w* отел|трудн\w* отел|кесар", t):
+        return "calving_complications", {"last_only": not re.search(r"все|любом|когда-либо|за все", t)}
+    if re.search(r"родослов|без (матери|отца)|неизвестн\w* (мать|отец|родител)", t):
+        return "missing_pedigree", {}
+    if re.search(r"неполн|противореч|пропуск|недостающ|ошибк\w* в данных|качеств\w* данных", t):
+        return "incomplete_history", {}
+    if re.search(r"перемещ|переведен|перевед|перевод|поступил\w* в", t) and group:
+        return "moved_to_group", {"group": group, "days": days or 30}
+    if re.search(r"отел|отелил", t) and not re.search(r"осложн", t):
+        return "recent_calvings", {"days": days or 30}
+    if re.search(r"выбраков|брак", t):
+        return "departures", {"type": "culled", "year": year}
+    if re.search(r"продан|продаж|реализ", t):
+        return "departures", {"type": "sold", "year": year}
+    if re.search(r"пал[аио]?\b|падеж|погиб", t):
+        return "departures", {"type": "dead", "year": year}
+    if re.search(r"выбыл|выбыти", t):
+        return "departures", {"type": None, "year": year}
+    if re.search(r"мастит", t):
+        return "diagnoses", {"category": "mastitis", "year": year}
+    if re.search(r"диагноз|заболеван|болезн|болел", t):
+        return "diagnoses", {"category": None, "year": year}
+    if re.search(r"лучш|топ|самы\w* высок\w* удо|рекорд|больше всего молок", t):
+        m = re.search(r"(\d+)", t)
+        return "top_milk", {"limit": min(int(m.group(1)), 50) if m and not year else 10}
+    if re.search(r"статус", t):
+        return "status_counts", {}
+    if group and re.search(r"сколько|количеств|число|голов", t):
+        return "count_by_group", {"group": group}
+    if re.search(r"по группам|распредел|структур\w* стада", t):
+        return "group_distribution", {}
+    if group:
+        return "list_group", {"group": group}
+    m = re.search(r"\b(kz\s?t?\s?\d[\d\s]{5,}|t\d{9}|\d{3,6})\b", t)
+    if m and re.search(r"найд|покаж|коров|животн|инв|номер|инж|кто", t):
+        return "find_animal", {"query": re.sub(r"\s+", "", m.group(1)).upper() if not m.group(1).isdigit() else m.group(1)}
+    m = re.search(r"(?:кличк\w*|корову|корова)\s+([А-ЯЁA-Z][а-яёa-z]+)", question)
+    if m:
+        return "find_animal", {"query": m.group(1)}
+    if re.search(r"сколько\s+(всего\s+)?(животн|голов|коров)", t):
+        return "status_counts", {}
+    return None

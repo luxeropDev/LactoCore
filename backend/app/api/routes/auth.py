@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import jwt
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.deps import CurrentUser, client_ip, get_current_user
+from app.core.permissions import ROLE_LABELS, Role, permissions_for
+from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
+from app.db.session import get_db
+from app.models import User
+from app.services.audit import audit
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+REFRESH_COOKIE = "boviid_refresh"
+
+# naive in-memory brute-force throttle (per username+ip)
+_failures: dict[str, list[float]] = {}
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+def user_payload(user: User) -> dict:
+    roles = user.role_codes
+    return {
+        "id": user.id, "username": user.username, "full_name": user.full_name, "position": user.position,
+        "roles": roles, "role_labels": [ROLE_LABELS[Role(r)] for r in roles if r in Role._value2member_map_],
+        "permissions": sorted(permissions_for(roles)),
+    }
+
+
+def _set_refresh(resp: Response, token: str) -> None:
+    s = get_settings()
+    resp.set_cookie(REFRESH_COOKIE, token, httponly=True, secure=s.cookie_secure, samesite="strict", path="/api/auth",
+                    max_age=s.refresh_token_days * 86400)
+
+
+@router.post("/login", summary="Вход по логину и паролю")
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    key = f"{body.username.lower()}|{client_ip(request)}"
+    now = datetime.now(UTC).timestamp()
+    recent = [t for t in _failures.get(key, []) if now - t < 300]
+    if len(recent) >= 8:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Слишком много попыток входа. Повторите через несколько минут.")
+    user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
+    if not user or not user.is_active or not verify_password(body.password, user.password_hash):
+        _failures[key] = recent + [now]
+        audit(db, None, "auth.login_failed", "user", None, {"username": body.username[:64]}, client_ip(request))
+        db.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
+    _failures.pop(key, None)
+    user.last_login_at = datetime.now(UTC)
+    audit(db, user, "auth.login", "user", user.id, None, client_ip(request))
+    db.commit()
+    _set_refresh(response, create_refresh_token(user.id, user.token_version))
+    return {"access_token": create_access_token(user.id, user.role_codes, user.token_version), "token_type": "bearer",
+            "expires_in": get_settings().access_token_minutes * 60, "user": user_payload(user)}
+
+
+@router.post("/refresh", summary="Обновить access-токен по refresh-cookie")
+def refresh(response: Response, db: Session = Depends(get_db), boviid_refresh: str | None = Cookie(default=None)):
+    if not boviid_refresh:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нет активной сессии")
+    try:
+        data = decode_token(boviid_refresh, "refresh")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия истекла") from None
+    user = db.get(User, int(data["sub"]))
+    if not user or not user.is_active or user.token_version != data.get("ver"):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия недействительна")
+    _set_refresh(response, create_refresh_token(user.id, user.token_version))  # rotate
+    return {"access_token": create_access_token(user.id, user.role_codes, user.token_version), "token_type": "bearer",
+            "expires_in": get_settings().access_token_minutes * 60, "user": user_payload(user)}
+
+
+@router.post("/logout", summary="Выход (отзыв всех токенов пользователя)")
+def logout(response: Response, request: Request, current: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    current.user.token_version += 1  # invalidates all issued access/refresh tokens
+    audit(db, current, "auth.logout", "user", current.id, None, client_ip(request))
+    db.commit()
+    response.delete_cookie(REFRESH_COOKIE, path="/api/auth")
+    return {"ok": True}
+
+
+@router.get("/me", summary="Текущий пользователь и его права")
+def me(current: CurrentUser = Depends(get_current_user)):
+    return user_payload(current.user)

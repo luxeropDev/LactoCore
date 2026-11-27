@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api.routes import anomalies, animals, auth, events, herd, imports, misc
+from app.core.config import get_settings
+from app.db.session import engine
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+settings = get_settings()
+
+app = FastAPI(
+    title="BoviID API",
+    version="1.0.0",
+    description="Цифровой паспорт КРС: реестр, история событий, импорт Excel, контроль качества данных, аналитика и безопасный ИИ-ассистент.",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
+)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(_: Request, exc: StarletteHTTPException):
+    return JSONResponse({"error": {"status": exc.status_code, "message": exc.detail}, "detail": exc.detail}, status_code=exc.status_code,
+                        headers=getattr(exc, "headers", None))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    fields = []
+    for e in exc.errors():
+        loc = ".".join(str(x) for x in e.get("loc", []) if x not in ("body", "query", "path"))
+        msg = e.get("msg", "").replace("Value error, ", "")
+        fields.append({"field": loc, "message": msg})
+    text_msg = "; ".join(f"{f['field']}: {f['message']}" if f["field"] else f["message"] for f in fields)
+    return JSONResponse({"error": {"status": 422, "message": "Проверьте введённые данные", "fields": fields}, "detail": text_msg}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unhandled(_: Request, exc: Exception):
+    logging.getLogger("boviid").exception("Unhandled error")
+    return JSONResponse({"error": {"status": 500, "message": "Внутренняя ошибка сервера"}, "detail": "Внутренняя ошибка сервера"}, status_code=500)
+
+
+for r in (auth.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, imports.router,
+          misc.reports, misc.ai, misc.audit_router, misc.settings_router, misc.public):
+    app.include_router(r)
+
+
+@app.get("/api/health", tags=["system"])
+def health():
+    with engine.connect() as c:
+        c.execute(text("select 1"))
+    return {"status": "ok"}
