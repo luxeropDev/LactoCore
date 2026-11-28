@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import argparse
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
 
+from app.core.clock import farm_today
 from app.core.config import get_settings
 from app.core.permissions import ROLE_LABELS, Role
 from app.core.security import hash_password
@@ -34,17 +35,41 @@ DEMO_USERS = [
 ]
 
 
-def seed_users(db) -> None:
+def seed_roles(db) -> dict:
     roles = {r.code: r for r in db.scalars(select(RoleModel))}
     for r in Role:
         if r.value not in roles:
             roles[r.value] = RoleModel(code=r.value, name=ROLE_LABELS[r])
             db.add(roles[r.value])
     db.flush()
+    return roles
+
+
+def seed_users(db) -> None:
+    """Demo accounts (documented password). Only for demo/pilot evaluation environments."""
+    roles = seed_roles(db)
     for username, name, position, role in DEMO_USERS:
         if not db.scalar(select(User).where(User.username == username)):
             db.add(User(username=username, full_name=name, position=position, password_hash=hash_password(DEMO_PASSWORD), roles=[roles[role.value]]))
     db.flush()
+
+
+def create_user(db, username: str, role: str, full_name: str) -> None:
+    import getpass
+    import os
+
+    if role not in {r.value for r in Role}:
+        raise SystemExit(f"Неизвестная роль {role}; допустимо: {', '.join(r.value for r in Role)}")
+    username = username.strip().lower()
+    if db.scalar(select(User).where(User.username == username)):
+        raise SystemExit(f"Пользователь {username} уже существует")
+    password = os.environ.get("BOVIID_NEW_PASSWORD") or getpass.getpass("Пароль: ")
+    if len(password) < 10:
+        raise SystemExit("Пароль должен содержать не менее 10 символов")
+    roles = seed_roles(db)
+    db.add(User(username=username, full_name=full_name, password_hash=hash_password(password), roles=[roles[role]]))
+    audit(db, None, "user.create", "user", None, {"username": username, "role": role, "via": "cli"})
+    log.info("user %s (%s) created", username, role)
 
 
 def import_file(db, path: Path, is_demo: bool) -> None:
@@ -67,7 +92,7 @@ def seed_demo_restrictions(db) -> None:
     recs = db.scalars(select(VeterinaryRecord).join(Animal, Animal.id == VeterinaryRecord.animal_id)
                       .where(Animal.status == "active", VeterinaryRecord.diagnosis_category == "mastitis", VeterinaryRecord.medication.is_not(None))
                       .order_by(VeterinaryRecord.event_date.desc()).limit(3)).all()
-    today = date.today()
+    today = farm_today()
     for i, v in enumerate(recs):
         start = today - timedelta(days=2 + i)
         end = today + timedelta(days=[3, 1, 5][i])
@@ -82,13 +107,22 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--import", dest="path", help="Импортировать указанную книгу Excel")
     parser.add_argument("--no-demo", action="store_true")
+    parser.add_argument("--replace-demo", action="store_true", help="Удалить демо-данные перед импортом реальной книги")
+    parser.add_argument("--create-user", nargs=3, metavar=("LOGIN", "ROLE", "FULL_NAME"),
+                        help="Создать пользователя (роль: zootech|vet|operator|manager); пароль читается из BOVIID_NEW_PASSWORD или вводится")
     args = parser.parse_args(argv)
     s = get_settings()
     db = SessionLocal()
     try:
         ensure_dictionaries(db)
-        seed_users(db)
+        seed_roles(db)
+        if s.demo_users_enabled:
+            seed_users(db)
         db.commit()
+        if args.create_user:
+            create_user(db, *args.create_user)
+            db.commit()
+            return
         has_animals = bool(db.scalar(select(func.count(Animal.id))))
         target = args.path or s.seed_import_path
         if target:
@@ -96,11 +130,17 @@ def main(argv: list[str] | None = None) -> None:
             if not p.exists():
                 raise SystemExit(f"Файл не найден: {p}")
             from app.etl.reader import file_sha256
+            from app.services.dataset import dataset_state, purge_demo
 
             done = db.scalar(select(ImportJob.id).where(ImportJob.file_hash == file_sha256(p), ImportJob.status == "completed"))
             if done:
                 log.info("workbook already imported (job %s) — skipping", done)
+            elif dataset_state(db)["has_demo"] and not (args.replace_demo or s.seed_replace_demo):
+                log.error("database contains DEMO data; refusing to mix it with a real workbook. "
+                          "Use --replace-demo / SEED_REPLACE_DEMO=true (deletes demo data) or 'docker compose down -v'.")
             else:
+                if dataset_state(db)["has_demo"]:
+                    log.warning("deleting demo data before importing the real workbook: %s", purge_demo(db))
                 import_file(db, p, is_demo=False)
                 db.commit()
         elif s.seed_demo and not args.no_demo and not has_animals:
@@ -109,7 +149,10 @@ def main(argv: list[str] | None = None) -> None:
             import_file(db, s.demo_workbook_path, is_demo=True)
             seed_demo_restrictions(db)
             db.commit()
-        log.info("seed complete; demo users: %s / password %s", ", ".join(u[0] for u in DEMO_USERS), DEMO_PASSWORD)
+        if s.demo_users_enabled:
+            log.info("seed complete; DEMO users enabled: %s (password documented in README)", ", ".join(u[0] for u in DEMO_USERS))
+        else:
+            log.info("seed complete; demo users disabled — create accounts with: python -m app.seed --create-user LOGIN ROLE 'Full Name'")
     finally:
         db.close()
 

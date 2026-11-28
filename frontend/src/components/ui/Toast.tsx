@@ -19,7 +19,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
         {items.map((t) => (
-          <div key={t.id} className="anim-pop pointer-events-auto flex gap-3 rounded-xl border border-line bg-surface p-3.5 shadow-lg">
+          <div key={t.id} className="popover anim-pop pointer-events-auto flex gap-3 p-3.5">
             {t.kind === "success" ? (
               <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-ok" />
             ) : t.kind === "error" ? (

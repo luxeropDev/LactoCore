@@ -39,13 +39,13 @@ export function Dialog({
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="anim-fade absolute inset-0 bg-black/30 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="anim-fade absolute inset-0 bg-black/50 backdrop-blur-[3px]" onClick={onClose} />
       <div
         ref={ref}
         style={{ maxWidth: width }}
-        className="anim-pop relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-lg sm:rounded-2xl"
+        className="anim-pop relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[var(--r-2xl)] border border-line bg-surface-2 shadow-lg sm:rounded-[var(--r-2xl)]"
       >
-        <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-3">
+        <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-3">
           <div>
             <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
             {description && <div className="mt-1 text-[13px] text-ink-2">{description}</div>}
@@ -55,7 +55,7 @@ export function Dialog({
           </button>
         </div>
         <div className="scroll-thin overflow-y-auto px-6 pb-5">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-line bg-surface-2 px-6 py-3.5">{footer}</div>}
+        {footer && <div className="flex items-center justify-end gap-2 border-t border-line-soft px-6 py-4">{footer}</div>}
       </div>
     </div>,
     document.body,

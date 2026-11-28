@@ -10,7 +10,8 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+    # env_ignore_empty: "VAR=" in docker-compose/.env means "not set", not an invalid value
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore", env_ignore_empty=True)
 
     app_name: str = "BoviID"
     farm_name: str = "Молочная ферма, Северо-Казахстанская область"
@@ -34,8 +35,12 @@ class Settings(BaseSettings):
     import_dir: Path = BASE_DIR / "data" / "imports"
     demo_workbook_path: Path = BASE_DIR / "data" / "demo" / "Кейс 1. Набор данных (DEMO).xlsx"
     seed_demo: bool = True
+    # Demo accounts with a published password. Never enable in production.
+    seed_demo_users: bool | None = None  # default: on outside production
+    seed_replace_demo: bool = False  # allow SEED_IMPORT_PATH to replace demo data already in the database
     seed_import_path: str | None = None  # path to the real workbook to import on first start
     max_upload_mb: int = 40
+    farm_timezone: str = "Asia/Almaty"
 
     # AI provider (optional). provider: none | openai | openrouter | compatible
     ai_provider: str = "none"
@@ -45,6 +50,30 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = 20.0
     ai_query_timeout_ms: int = 5000
     ai_max_rows: int = 200
+    # Optional: connection string of a database role that only has SELECT on business tables.
+    ai_database_url: str | None = None
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.lower() in ("production", "prod")
+
+    @property
+    def demo_users_enabled(self) -> bool:
+        return (not self.is_production) if self.seed_demo_users is None else self.seed_demo_users
+
+    def validate_runtime(self) -> list[str]:
+        """Problems that make a production start unsafe (empty list = OK)."""
+        problems = []
+        weak = {"change-me-in-production-please-32-bytes-min", "change-me-to-a-long-random-string-at-least-32-chars",
+                "please-change-this-secret-in-env-file-0123456789"}
+        if self.is_production:
+            if self.jwt_secret in weak or len(self.jwt_secret) < 32:
+                problems.append("JWT_SECRET не задан или слишком короткий (нужно ≥ 32 случайных символов)")
+            if self.demo_users_enabled:
+                problems.append("SEED_DEMO_USERS=true недопустимо в production: демо-пароль опубликован")
+            if not self.cookie_secure:
+                problems.append("COOKIE_SECURE должен быть true в production (только HTTPS)")
+        return problems
 
     @property
     def cors_origin_list(self) -> list[str]:

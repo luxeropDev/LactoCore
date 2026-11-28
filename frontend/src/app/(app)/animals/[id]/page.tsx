@@ -99,7 +99,7 @@ function PassportInner({ id }: { id: string }) {
               <InzhBadge status={p.inzh_status} />
               {p.needs_review && <Pill tone="warn">Требует проверки</Pill>}
             </div>
-            <h1 className="mt-2 text-[30px] leading-tight font-semibold tracking-[-0.03em]">{p.name || "Без клички"}</h1>
+            <h1 className="page-title mt-2">{p.name || "Без клички"}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-ink-2">
               <span className="tnum font-mono">{p.inzh || p.inzh_raw || "ИНЖ не указан"}</span>
               <span className="text-ink-3">·</span>
@@ -124,7 +124,7 @@ function PassportInner({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex shrink-0 flex-row items-start gap-4 lg:flex-col lg:items-end">
-            <button onClick={() => setTab("documents")} className="rounded-2xl border border-line bg-white p-2 transition-shadow hover:shadow-md" title="QR-код паспорта">
+            <button onClick={() => setTab("documents")} className="rounded-2xl bg-white p-2 ring-1 ring-line transition-opacity hover:opacity-90" title="QR-код паспорта (белый фон нужен для сканирования)">
               {qr ? <img src={qr} alt="QR-код паспорта" className="size-[104px]" /> : <div className="skeleton size-[104px]" />}
             </button>
             <div className="flex flex-wrap gap-2 lg:justify-end">
@@ -140,7 +140,7 @@ function PassportInner({ id }: { id: string }) {
                     Действия <MoreHorizontal size={14} />
                   </button>
                   {menu && (
-                    <div className="anim-pop absolute right-0 z-30 mt-1.5 w-56 rounded-[var(--r-lg)] border border-line bg-surface p-1.5 shadow-lg">
+                    <div className="popover anim-pop absolute right-0 z-30 mt-1.5 w-56 p-1.5">
                       {actions.map((a) => (
                         <button
                           key={a.key}
@@ -148,7 +148,7 @@ function PassportInner({ id }: { id: string }) {
                             setMenu(false);
                             setDialog(a.key as typeof dialog);
                           }}
-                          className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] hover:bg-hover"
+                          className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13.5px] hover:bg-fill"
                         >
                           <a.icon size={15} className="text-ink-3" />
                           {a.label}
@@ -167,7 +167,7 @@ function PassportInner({ id }: { id: string }) {
             <div className="min-w-0 flex-1">
               <span className="font-semibold text-warn">Молоко не направлять в общий сбор.</span>{" "}
               <span className="text-ink-2">
-                {restriction.medication} · с {fmtDate(restriction.start_date)} {restriction.end_date ? `по ${fmtDate(restriction.end_date)}` : "до снятия ветврачом"} · {restriction.created_by}
+                {restriction.medication} · с {fmtDate(restriction.start_date)} {restriction.end_date ? `по ${fmtDate(restriction.end_date)}` : "срок не подтверждён — до решения ветврача"} · {restriction.created_by}
               </span>
             </div>
             <Link href="/milk-safety" className="btn btn-ghost btn-sm shrink-0">
@@ -189,7 +189,7 @@ function PassportInner({ id }: { id: string }) {
           { value: "productivity", label: "Продуктивность", count: p.counts.milk_tests, hidden: !can("productivity:read") || p.sex === "M" },
           { value: "health", label: "Здоровье", count: p.counts.vet_records },
           { value: "movements", label: "Перемещения", count: p.counts.movements },
-          { value: "pedigree", label: "Родословная" },
+          { value: "pedigree", label: "Родословная", hidden: !can("pedigree:read") },
           { value: "documents", label: "Документы" },
         ]}
       />

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import farm_today
 from app.core.deps import CurrentUser, client_ip, require
 from app.core.permissions import P
 from app.db.session import SessionLocal, get_db
@@ -61,7 +62,7 @@ def _active_animal(db: Session, animal_id: int, female: bool = False) -> Animal:
 
 
 def _check_date(a: Animal, d: date, label: str = "Дата") -> None:
-    if d > date.today():
+    if d > farm_today():
         raise HTTPException(422, f"{label} не может быть в будущем")
     if a.birth_date and d < a.birth_date:
         raise HTTPException(422, f"{label} раньше даты рождения животного ({a.birth_date:%d.%m.%Y})")
@@ -175,7 +176,7 @@ def add_ultrasound(insemination_id: int, body: UltrasoundIn, request: Request, b
         raise HTTPException(404, "Осеменение не найдено")
     if ins.event_date and body.exam_date < ins.event_date:
         raise HTTPException(422, "Дата УЗИ раньше даты осеменения")
-    if body.exam_date > date.today():
+    if body.exam_date > farm_today():
         raise HTTPException(422, "Дата УЗИ в будущем")
     u = UltrasoundResult(animal_id=ins.animal_id, insemination_id=ins.id, exam_date=body.exam_date, result=body.result,
                          result_raw=S.US_LABELS[body.result], examiner=body.examiner or current.name, created_by_id=current.id)
@@ -287,7 +288,14 @@ def list_milk(date_from: date | None = None, date_to: date | None = None, q: str
     if scc_over:
         stmt = stmt.where(MilkMeasurement.scc_thousand > scc_over)
     rows, animals, total = _filtered(stmt, MilkMeasurement, db, date_from, date_to, q, group_id, resolution, page, page_size)
-    return _page([{**S.milk(r), "animal": animals.get(r.animal_id)} for r in rows], total, page, page_size)
+    restr: dict[int, list[MilkRestriction]] = {}
+    for r in db.scalars(select(MilkRestriction).where(MilkRestriction.animal_id.in_(set(animals)))) if animals else []:
+        restr.setdefault(r.animal_id, []).append(r)
+
+    def flag(m: MilkMeasurement) -> bool:
+        return bool(m.event_date and any(S.restriction_covers(r, m.event_date) for r in restr.get(m.animal_id, [])))
+
+    return _page([{**S.milk(r), "animal": animals.get(r.animal_id), "under_restriction": flag(r)} for r in rows], total, page, page_size)
 
 
 @router.get("/api/productivity/summary")
@@ -318,7 +326,12 @@ def create_milk(body: MilkIn, request: Request, db: Session = Depends(get_db), c
     rebuild_lactations(db, [a.id])
     audit(db, current, "milk.create", "milk", m.id, {"animal_id": a.id}, client_ip(request))
     db.commit()
-    return S.milk(m)
+    active = [r for r in db.scalars(select(MilkRestriction).where(MilkRestriction.animal_id == a.id)) if S.restriction_covers(r, body.date)]
+    out = S.milk(m)
+    if active:
+        out["restriction_warning"] = (f"На {body.date:%d.%m.%Y} действует ограничение на молоко ({active[0].medication}). "
+                                      "Контрольная дойка записана, но молоко не направлять в общий сбор.")
+    return out
 
 
 # --------------------------------------------------------------------------- veterinary
@@ -453,7 +466,7 @@ class VetEventIn(BaseModel):
 
 @router.post("/api/veterinary-events", status_code=201, summary="Зарегистрировать ветмероприятие (ветврач)")
 def create_vet_event(body: VetEventIn, request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.VET_EVENTS_WRITE))):
-    if body.date > date.today():
+    if body.date > farm_today():
         raise HTTPException(422, "Дата в будущем")
     count = body.animals_count
     if body.scope == "group" and not count:
@@ -568,7 +581,7 @@ def create_departure(body: DepartureIn, request: Request, bg: BackgroundTasks, d
 @router.get("/api/milk-safety", summary="Ограничения на молоко, связанные с лечением")
 def list_restrictions(status: Literal["active", "all", "closed"] = "active", q: str | None = None,
                       db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.RESTRICTIONS_READ))):
-    today = date.today()
+    today = farm_today()
     stmt = select(MilkRestriction).join(Animal, Animal.id == MilkRestriction.animal_id)
     if status == "active":
         stmt = stmt.where(MilkRestriction.status == "active")

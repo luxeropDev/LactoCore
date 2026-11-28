@@ -8,7 +8,12 @@ from typing import Any
 from sqlalchemy import and_, case, extract, func, select
 from sqlalchemy.orm import Session
 
-from app.etl.normalize import CALVING_COURSE_LABELS, DIAGNOSIS_CATEGORY_LABELS, STATUS_LABELS
+from app.core.clock import farm_today
+from app.etl.normalize import (
+    CALVING_COURSE_LABELS,
+    DIAGNOSIS_CATEGORY_LABELS,
+    STATUS_LABELS,
+)
 from app.models import (
     Animal,
     Anomaly,
@@ -30,11 +35,17 @@ from app.models import (
 from app.services.serializers import DEPARTURE_LABELS
 
 
+def _has_demo(db: Session) -> bool:
+    from app.services.dataset import dataset_state
+
+    return dataset_state(db)["has_demo"]
+
+
 def data_as_of(db: Session) -> date:
     """Latest operational record date — the dataset may end before today."""
     vals = [db.scalar(select(func.max(m.event_date))) for m in (MilkMeasurement, Calving, Insemination, GroupMovement)]
     vals = [v for v in vals if v]
-    return min(max(vals), date.today()) if vals else date.today()
+    return min(max(vals), farm_today()) if vals else farm_today()
 
 
 def group_distribution(db: Session) -> list[dict]:
@@ -87,7 +98,7 @@ def dashboard(db: Session, months: int = 12) -> dict[str, Any]:
     dq_animals = db.scalar(select(func.count(func.distinct(Anomaly.animal_id))).where(Anomaly.status == "open", Anomaly.animal_id.is_not(None)))
     dq_open = dict(db.execute(select(Anomaly.severity, func.count()).where(Anomaly.status == "open").group_by(Anomaly.severity)).all())
     dq_cat = dict(db.execute(select(Anomaly.category, func.count()).where(Anomaly.status == "open").group_by(Anomaly.category)).all())
-    today = date.today()
+    today = farm_today()
     restrictions = db.scalar(select(func.count(MilkRestriction.id)).where(MilkRestriction.status == "active",
                                                                            (MilkRestriction.end_date.is_(None)) | (MilkRestriction.end_date >= today)))
     # actionable alerts: grouped open anomalies (critical/high first) + operational signals
@@ -131,7 +142,7 @@ def dashboard(db: Session, months: int = 12) -> dict[str, Any]:
         "recent_events": recent[:8],
         "recent_actions": actions,
         "data_quality": {"by_severity": dq_open, "by_category": dq_cat, "open_total": sum(dq_open.values())},
-        "dataset": {"is_demo": bool(last_import and last_import.is_demo), "last_import": last_import.filename if last_import else None,
+        "dataset": {"is_demo": _has_demo(db), "last_import": last_import.filename if last_import else None,
                     "last_import_at": last_import.finished_at.isoformat() if last_import and last_import.finished_at else None},
     }
 

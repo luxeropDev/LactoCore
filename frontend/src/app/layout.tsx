@@ -6,17 +6,18 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin", "cyrillic"], variable: "--font-inter", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "BoviID — цифровой паспорт КРС", template: "%s · BoviID" },
+  title: { default: "LactoCore — цифровой паспорт КРС", template: "%s · LactoCore" },
   description: "Единая платформа учёта молочного стада: цифровые паспорта животных, история событий, контроль качества данных и аналитика.",
   icons: { icon: "/icon.svg" },
 };
-export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: dark)", color: "#111213" }, { color: "#f4f4f1" }] };
+export const viewport: Viewport = { themeColor: "#0b0c0e", colorScheme: "dark light" };
 
-const themeScript = `try{var t=localStorage.getItem('boviid-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}`;
+// Dark is the default; "system" follows the OS. Applied before first paint to avoid a flash.
+const themeScript = `(function(){var t='dark';try{t=localStorage.getItem('boviid-theme')||'dark'}catch(e){}document.documentElement.setAttribute('data-theme',t)})()`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ru" className={inter.variable} suppressHydrationWarning>
+    <html lang="ru" data-theme="dark" className={inter.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

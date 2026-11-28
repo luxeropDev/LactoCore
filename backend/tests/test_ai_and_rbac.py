@@ -35,7 +35,7 @@ def test_parser_maps_example_questions(q, intent):
 def test_parser_extracts_parameters():
     name, p = parse("Покажи животных, которые были перемещены в госпиталь за последний месяц.", AS_OF)
     assert p == {"group": "Госпиталь", "days": 30}
-    assert parse("Сколько осеменений было зарегистрировано в текущем году?", AS_OF)[1] == {"year": 2026}
+    assert parse("Сколько осеменений было зарегистрировано в текущем году?", AS_OF)[1] == {"year": 2026, "days": None}
 
 
 def test_parser_refuses_unrelated_questions():

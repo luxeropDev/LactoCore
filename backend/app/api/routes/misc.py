@@ -15,9 +15,10 @@ from app.ai.intents import CATALOG
 from app.ai.llm import LLMProvider
 from app.ai.service import SUGGESTIONS, answer
 from app.api.routes.animals import tabular_response
+from app.core.clock import farm_today
 from app.core.config import get_settings
 from app.core.deps import CurrentUser, client_ip, get_current_user, require
-from app.core.permissions import P, ROLE_LABELS, ROLE_PERMISSIONS
+from app.core.permissions import ROLE_LABELS, ROLE_PERMISSIONS, P
 from app.db.session import get_db
 from app.etl.normalize import BREEDS, GROUPS, STATUS_LABELS
 from app.models import AIQueryLog, Animal, AppSetting, AuditLog, ImportJob, User
@@ -25,6 +26,7 @@ from app.pdf.passport import build_table_pdf
 from app.services import analytics, screening
 from app.services import serializers as S
 from app.services.audit import audit
+from app.services.dataset import dataset_state
 
 # ============================================================================ reports
 reports = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -221,6 +223,7 @@ def system(db: Session = Depends(get_db), _: CurrentUser = Depends(get_current_u
     last = db.scalars(select(ImportJob).where(ImportJob.status == "completed").order_by(ImportJob.finished_at.desc()).limit(1)).first()
     return {"animals": db.scalar(select(func.count(Animal.id))), "data_as_of": analytics.data_as_of(db).isoformat(),
             "last_import": {"filename": last.filename, "is_demo": last.is_demo, "at": last.finished_at.isoformat() if last.finished_at else None} if last else None,
+            "is_demo": dataset_state(db)["has_demo"],
             "version": "1.0.0"}
 
 
@@ -244,4 +247,4 @@ def verify(token: str, db: Session = Depends(get_db)):
     # Deliberately excludes veterinary data, employees, owners and exact identifiers.
     return {"valid": True, "farm": get_settings().farm_name, "inzh_masked": _mask(a.inzh), "breed": a.breed.name if a.breed else None,
             "sex": S.SEX_LABELS.get(a.sex or ""), "birth_year": a.birth_date.year if a.birth_date else None,
-            "status": STATUS_LABELS.get(a.status), "checked_at": date.today().isoformat(), "animal_id": a.id}
+            "status": STATUS_LABELS.get(a.status), "checked_at": farm_today().isoformat(), "animal_id": a.id}

@@ -51,7 +51,7 @@ export function AnimalPicker({
 
   if (value)
     return (
-      <div className="flex h-9 items-center justify-between gap-2 rounded-[var(--r-md)] border border-line-strong bg-surface-2 px-3 text-[13.5px]">
+      <div className="flex h-9 items-center justify-between gap-2 rounded-[var(--r-md)] border border-line-soft bg-fill px-3 text-[13.5px]">
         <span className="truncate">
           <span className="tnum font-medium">№ {value.inventory_number}</span>
           <span className="text-ink-2"> · {value.name || "без клички"} · {value.group || "—"}</span>
@@ -86,7 +86,7 @@ export function AnimalPicker({
         }}
       />
       {open && items.length > 0 && (
-        <div className="anim-pop absolute z-20 mt-1.5 w-full overflow-hidden rounded-[var(--r-lg)] border border-line bg-surface p-1 shadow-lg">
+        <div className="popover anim-pop absolute z-20 mt-1.5 w-full overflow-hidden p-1">
           {items.map((a, i) => (
             <button
               type="button"
@@ -96,7 +96,7 @@ export function AnimalPicker({
                 onChange(a);
                 setOpen(false);
               }}
-              className={cx("flex w-full items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left text-[13px]", i === hi && "bg-hover")}
+              className={cx("flex w-full items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left text-[13px]", i === hi && "bg-fill")}
             >
               <span className="min-w-0">
                 <span className="tnum font-medium">№ {a.inventory_number}</span> <span className="text-ink-2">{a.name || "без клички"}</span>

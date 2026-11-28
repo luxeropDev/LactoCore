@@ -7,9 +7,15 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import farm_today
 from app.core.deps import CurrentUser
 from app.core.permissions import P
-from app.etl.normalize import CALVING_COURSE_LABELS, DIAGNOSIS_CATEGORY_LABELS, STATUS_LABELS, US_LABELS
+from app.etl.normalize import (
+    CALVING_COURSE_LABELS,
+    DIAGNOSIS_CATEGORY_LABELS,
+    STATUS_LABELS,
+    US_LABELS,
+)
 from app.models import (
     Animal,
     Anomaly,
@@ -79,7 +85,7 @@ def reproductive_state(a: Animal, data: dict) -> dict[str, Any]:
         return {"code": "inactive", "label": "Выбыла", "detail": None}
     last_calv = data["calv"][-1].event_date if data["calv"] else None
     ins_after = [i for i in data["ins"] if i.event_date and (not last_calv or i.event_date > last_calv)]
-    today = date.today()
+    today = farm_today()
     if ins_after:
         last = ins_after[-1]
         us = [u for u in last.ultrasounds if u.result]
@@ -110,7 +116,7 @@ def overview(db: Session, a: Animal, user: CurrentUser) -> dict[str, Any]:
     valid_milk = [m for m in data["milk"] if m.is_valid]
     out["latest_milk"] = [S.milk(m) for m in valid_milk[-3:]][::-1]
     out["latest_vet"] = [S.vet_record(v, full=user.has(P.VET_READ)) for v in data["vet"][-3:]][::-1]
-    active_r = [r for r in data["rst"] if r.status == "active" and (r.end_date is None or r.end_date >= date.today())]
+    active_r = [r for r in data["rst"] if r.status == "active" and (r.end_date is None or r.end_date >= farm_today())]
     out["active_restrictions"] = [S.restriction(r) for r in active_r]
     anomalies = db.scalars(select(Anomaly).where(Anomaly.animal_id == a.id, Anomaly.status.in_(["open", "reviewed"]))
                            .order_by(Anomaly.severity)).all()

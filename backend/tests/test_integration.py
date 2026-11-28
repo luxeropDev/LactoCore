@@ -104,6 +104,7 @@ def test_reimport_is_idempotent(imported, workbook):
     db.add(job)
     db.flush()
     summary = ImportPipeline(db, job, wb).run()
+    job.status = "completed"
     db.commit()
     after = (db.scalar(select(func.count(Animal.id))), db.scalar(select(func.count(Insemination.id))), db.scalar(select(func.count(Anomaly.id))))
     assert summary["totals"]["imported"] == 0

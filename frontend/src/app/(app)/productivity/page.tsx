@@ -33,7 +33,26 @@ function Inner() {
       meta: { align: "right" },
       cell: ({ row: { original: r } }) => <span className={cx("tnum", (r.scc_thousand || 0) > 400 ? "font-semibold text-crit" : (r.scc_thousand || 0) > 200 && "text-warn")}>{fmtNum(r.scc_thousand)}</span>,
     },
-    { id: "v", header: "", cell: ({ row: { original: r } }) => (!r.is_valid ? <Pill tone="crit">вне диапазона</Pill> : r.lactation_number_raw && r.lactation_number_raw !== r.lactation_number ? <Pill tone="info" title={`В источнике: ${r.lactation_number_raw}`}>лактация?</Pill> : null) },
+    {
+      id: "v",
+      header: "",
+      cell: ({ row: { original: r } }) => (
+        <div className="flex gap-1">
+          {r.under_restriction && (
+            <Pill tone="warn" title="На дату дойки действовало ограничение ветврача: молоко не направлялось в общий сбор">
+              ограничение
+            </Pill>
+          )}
+          {!r.is_valid ? (
+            <Pill tone="crit">вне диапазона</Pill>
+          ) : r.lactation_number_raw && r.lactation_number_raw !== r.lactation_number ? (
+            <Pill tone="info" title={`В источнике: ${r.lactation_number_raw}`}>
+              лактация?
+            </Pill>
+          ) : null}
+        </div>
+      ),
+    },
   ];
   const last = s?.monthly[s.monthly.length - 1];
   return (

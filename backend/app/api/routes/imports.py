@@ -23,6 +23,7 @@ from app.etl.pipeline import ImportPipeline, build_preview
 from app.etl.reader import file_sha256, read_workbook
 from app.models import ImportIssue, ImportJob, ImportSourceRecord
 from app.services.audit import audit
+from app.services.dataset import dataset_state, purge_demo
 
 router = APIRouter(prefix="/api/imports", tags=["import"])
 log = logging.getLogger("boviid.import")
@@ -41,12 +42,20 @@ def _preview_job(db: Session, path: Path, filename: str, current: CurrentUser, i
     try:
         wb = read_workbook(path)
     except Exception as e:
-        raise HTTPException(422, f"Не удалось прочитать книгу Excel: {e}") from None
+        log.warning("workbook read failed: %s: %s", type(e).__name__, e)
+        raise HTTPException(422, "Не удалось прочитать книгу Excel: файл повреждён или имеет неподдерживаемый формат (.xlsx)") from None
     preview = build_preview(wb)
     prev = db.scalars(select(ImportJob).where(ImportJob.file_hash == wb.file_hash, ImportJob.status == "completed")).first()
     if prev:
         preview["already_imported"] = {"job_id": prev.id, "at": prev.finished_at.isoformat() if prev.finished_at else None,
                                        "note": "Этот файл уже импортирован. Повторный импорт безопасен: уже загруженные строки будут пропущены."}
+    state = dataset_state(db)
+    preview["dataset"] = state
+    if is_demo and state["has_real"]:
+        preview["can_import"] = False
+        preview["blocked_reason"] = "В базе уже есть реальные данные фермы. Демонстрационные данные с ними не смешиваются."
+    elif not is_demo and state["has_demo"]:
+        preview["requires_demo_replacement"] = True
     job = ImportJob(filename=filename, stored_path=str(path), file_hash=wb.file_hash, file_size=path.stat().st_size, is_demo=is_demo,
                     status="previewed", preview=preview, user_id=current.id, username=current.user.username, stage="Предпросмотр")
     db.add(job)
@@ -101,7 +110,58 @@ def _set(job_id: int, **kw) -> None:
         s.close()
 
 
-def execute_import(job_id: int, actor_id: int | None) -> None:
+def execute_dry_run(job_id: int) -> None:
+    """Runs the real pipeline on the uploaded book inside a transaction that is always rolled back.
+
+    The resulting counts (new / matched / updated / already imported / review / duplicates, identity
+    resolution outcomes, errors and warnings) therefore come from exactly the logic a real import uses.
+    """
+    def put(**kw):
+        s = SessionLocal()
+        try:
+            j = s.get(ImportJob, job_id)
+            j.preview = {**(j.preview or {}), "dry_run": {**((j.preview or {}).get("dry_run") or {}), **kw}}
+            s.commit()
+        finally:
+            s.close()
+
+    with _lock:
+        meta = SessionLocal()
+        job = meta.get(ImportJob, job_id)
+        path = Path(job.stored_path)
+        meta.close()
+        db = SessionLocal()
+        try:
+            wb = read_workbook(path)
+            job = db.get(ImportJob, job_id)
+            db.expunge(job)
+            summary = ImportPipeline(db, job, wb, dry_run=True).run()
+            db.rollback()
+            put(state="done", summary=summary, finished_at=datetime.now(UTC).isoformat())
+        except Exception as e:
+            db.rollback()
+            log.error("dry run failed: %s", traceback.format_exc())
+            put(state="failed", error=f"{type(e).__name__}: {e}", finished_at=datetime.now(UTC).isoformat())
+        finally:
+            db.close()
+
+
+@router.post("/{job_id}/dry-run", summary="Проверочный прогон импорта без записи в базу")
+def dry_run(job_id: int, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.IMPORT_RUN))):
+    job = db.get(ImportJob, job_id)
+    if not job:
+        raise HTTPException(404, "Задание не найдено")
+    if job.status not in ("previewed", "failed"):
+        raise HTTPException(409, f"Задание в статусе «{job.status}»")
+    if ((job.preview or {}).get("dry_run") or {}).get("state") == "running":
+        return job_dict(job)
+    job.preview = {**(job.preview or {}), "dry_run": {"state": "running", "started_at": datetime.now(UTC).isoformat()}}
+    db.commit()
+    threading.Thread(target=execute_dry_run, args=(job.id,), daemon=True).start()
+    return job_dict(job)
+
+
+def execute_import(job_id: int, actor_id: int | None, replace_demo: bool = False) -> None:
     """Runs in a background thread with its own transaction. All-or-nothing for data rows."""
     with _lock:
         meta = SessionLocal()
@@ -113,13 +173,21 @@ def execute_import(job_id: int, actor_id: int | None) -> None:
         try:
             wb = read_workbook(path)
             job = db.get(ImportJob, job_id)
+            purged = None
+            if replace_demo:
+                _set(job_id, stage="Удаление демонстрационных данных")
+                purged = purge_demo(db)
             pipe = ImportPipeline(db, job, wb, lambda p, st: _set(job_id, progress=max(1, p), stage=st))
             db.expunge(job)  # the pipeline only needs job.id; status is written by _set to avoid row locks
             summary = pipe.run()
             from app.models import User
             from app.services.audit import audit as _audit
 
-            _audit(db, db.get(User, actor_id) if actor_id else None, "import.run", "import_job", job_id,
+            actor = db.get(User, actor_id) if actor_id else None
+            if purged is not None:
+                summary["purged_demo"] = purged
+                _audit(db, actor, "dataset.purge_demo", "import_job", job_id, purged)
+            _audit(db, actor, "import.run", "import_job", job_id,
                    {"filename": job.filename, "totals": summary["totals"], "anomalies": summary["anomalies"].get("detected")})
             db.commit()
             _set(job_id, status="completed", progress=100, stage="Завершено", summary=summary, finished_at=datetime.now(UTC))
@@ -132,7 +200,8 @@ def execute_import(job_id: int, actor_id: int | None) -> None:
 
 
 @router.post("/{job_id}/run", summary="Подтвердить и запустить импорт")
-def run(job_id: int, request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.IMPORT_RUN))):
+def run(job_id: int, request: Request, replace_demo: bool = Query(False, description="Удалить демо-данные перед импортом реальной книги"),
+        db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.IMPORT_RUN))):
     job = db.get(ImportJob, job_id)
     if not job:
         raise HTTPException(404, "Задание не найдено")
@@ -140,13 +209,43 @@ def run(job_id: int, request: Request, db: Session = Depends(get_db), current: C
         raise HTTPException(409, f"Задание в статусе «{job.status}»")
     if not (job.preview or {}).get("can_import"):
         raise HTTPException(422, "Импорт невозможен: не найден лист реестра или обязательные столбцы")
-    if db.scalar(select(func.count(ImportJob.id)).where(ImportJob.status == "running")):
+    if db.scalar(select(func.count(ImportJob.id)).where(ImportJob.status.in_(["running", "queued"]))):
         raise HTTPException(409, "Другой импорт уже выполняется")
-    audit(db, current, "import.confirm", "import_job", job.id, None, client_ip(request))
+    state = dataset_state(db)
+    if job.is_demo and state["has_real"]:
+        raise HTTPException(409, "В базе есть реальные данные фермы — демонстрационная книга не может быть загружена поверх них")
+    if not job.is_demo and state["has_demo"]:
+        if not replace_demo:
+            raise HTTPException(409, "В базе загружены демонстрационные данные. Реальная книга импортируется только после их удаления "
+                                     "(подтвердите замену демо-данных).")
+        if not current.has(P.SETTINGS_WRITE):
+            raise HTTPException(403, "Удалить демонстрационные данные может только руководитель")
+    elif replace_demo:
+        replace_demo = False
+    audit(db, current, "import.confirm", "import_job", job.id, {"replace_demo": replace_demo}, client_ip(request))
     job.status, job.stage, job.progress = "queued", "В очереди", 0
     db.commit()
-    threading.Thread(target=execute_import, args=(job.id, current.id), daemon=True).start()
+    threading.Thread(target=execute_import, args=(job.id, current.id, replace_demo), daemon=True).start()
     return job_dict(job)
+
+
+@router.get("/dataset", summary="Состав данных: демонстрационные и реальные")
+def dataset(db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.IMPORT_RUN))):
+    return dataset_state(db)
+
+
+@router.post("/demo/purge", summary="Удалить демонстрационные данные (руководитель)")
+def purge(request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.SETTINGS_WRITE))):
+    if db.scalar(select(func.count(ImportJob.id)).where(ImportJob.status.in_(["running", "queued"]))):
+        raise HTTPException(409, "Идёт импорт — дождитесь его завершения")
+    with _lock:
+        stats = purge_demo(db)
+        from app.services.anomalies import detect_anomalies
+
+        detect_anomalies(db)
+        audit(db, current, "dataset.purge_demo", "dataset", None, stats, client_ip(request))
+        db.commit()
+    return {**stats, "dataset": dataset_state(db)}
 
 
 @router.get("", summary="История импортов")

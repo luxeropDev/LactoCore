@@ -1,12 +1,14 @@
 """Orchestration: question → intent (LLM or rules) → validated params → read-only query → answer."""
 from __future__ import annotations
 
+import logging
 import time
 from datetime import date, datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.ai.intents import CATALOG, Ctx, catalog_for_llm, compile_sql
@@ -30,6 +32,19 @@ SUGGESTIONS = [
     "Сколько коров выбраковано в 2025 году?",
     "Топ-10 коров по удою",
 ]
+
+
+_engine_cache: dict[str, Engine] = {}
+
+
+def _ai_engine() -> Engine:
+    """Optionally a separate connection with a read-only database role (AI_DATABASE_URL)."""
+    url = get_settings().ai_database_url
+    if not url:
+        return engine
+    if url not in _engine_cache:
+        _engine_cache[url] = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=2)
+    return _engine_cache[url]
 
 
 def assert_read_only(sql: str) -> None:
@@ -104,13 +119,23 @@ def answer(db: Session, user: CurrentUser, question: str) -> dict[str, Any]:
     stmt = stmt.limit(s.ai_max_rows + 1) if stmt._limit_clause is None else stmt
     sql = compile_sql(stmt)
     assert_read_only(sql)
-    with engine.connect() as conn:
-        conn.execute(text("SET TRANSACTION READ ONLY"))
-        conn.execute(text(f"SET LOCAL statement_timeout = {int(s.ai_query_timeout_ms)}"))
-        result = conn.execute(stmt)
-        keys = list(result.keys())
-        rows = [{k: _jsonable(v) for k, v in zip(keys, r)} for r in result.fetchall()]
-        conn.rollback()
+    try:
+        with _ai_engine().connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            conn.execute(text(f"SET LOCAL statement_timeout = {int(s.ai_query_timeout_ms)}"))
+            result = conn.execute(stmt)
+            keys = list(result.keys())
+            rows = [{k: _jsonable(v) for k, v in zip(keys, r)} for r in result.fetchall()]
+            conn.rollback()
+    except DBAPIError as e:
+        timeout = "statement timeout" in str(e.orig or e).lower() or "canceling statement" in str(e.orig or e).lower()
+        log.status, log.intent = ("timeout" if timeout else "db_error"), {"intent": name, "params": params.model_dump()}
+        db.add(log)
+        db.commit()
+        logging.getLogger("boviid.ai").warning("AI query failed: %s", type(e).__name__)
+        return {"status": "error", "engine": engine_used, "intent": name,
+                "answer": ("Запрос выполнялся дольше допустимого и был остановлен. Сузьте период или условия." if timeout
+                           else "Не удалось выполнить запрос к базе данных. Попробуйте позже."), "notes": notes}
     truncated = len(rows) > s.ai_max_rows
     rows = rows[: s.ai_max_rows]
     summary = summarize(name, title, rows, columns, truncated)

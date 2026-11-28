@@ -1,14 +1,16 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, FlaskConical, Loader2, RotateCcw, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, FlaskConical, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Pill } from "@/components/ui/Badges";
+import { Dialog } from "@/components/ui/Dialog";
 import { PageHeader } from "@/components/ui/States";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { invalidate, useApi } from "@/hooks/useApi";
 import { api, ApiError, download } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { cx, fmtDateTime, fmtNum } from "@/lib/format";
 
 type SheetPreview = { key: string; title: string; sheet_name: string; rows: number; columns: Record<string, string>; unmapped_columns: string[]; missing_required: string[]; invalid_dates: number; duplicate_rows: number; blank_identifiers: number; sample: Record<string, unknown>[] };
@@ -21,6 +23,10 @@ type Preview = {
   total_rows: number;
   can_import: boolean;
   already_imported?: { job_id: number; at: string; note: string };
+  dataset?: { demo_animals: number; other_animals: number; has_demo: boolean; has_real: boolean };
+  requires_demo_replacement?: boolean;
+  blocked_reason?: string;
+  dry_run?: { state: "running" | "done" | "failed"; summary?: Summary; error?: string; finished_at?: string };
   conflicts: {
     inzh_status?: Record<string, number>;
     duplicate_inzh?: { inzh: string; records: { row: number; inventory: string; name: string; birth_date: string; inzh_raw: string }[] }[];
@@ -42,46 +48,73 @@ type Job = {
   created_at: string;
   finished_at: string | null;
   preview: Preview | null;
-  summary: {
-    sheets: { sheet: string; imported: number; review: number; skipped: number; duplicates: number; errors: number }[];
-    totals: { imported: number; review: number; skipped: number; duplicates: number };
-    issues_by_code: Record<string, number>;
-    anomalies: { detected: number; new: number; by_severity: Record<string, number> };
-  } | null;
+  summary: Summary | null;
+};
+type Summary = {
+  sheets: { sheet: string; imported: number; review: number; matched?: number; updated?: number; skipped: number; duplicates: number; errors: number }[];
+  totals: { imported: number; review: number; matched?: number; updated?: number; skipped: number; duplicates: number; errors?: number; warnings?: number };
+  resolution?: Record<string, number>;
+  issues_by_code: Record<string, number>;
+  anomalies: { detected: number | null; new?: number; by_severity?: Record<string, number> };
+  purged_demo?: { animals: number; events: number };
+};
+const JOB_STATUS: Record<string, string> = {
+  previewed: "Предпросмотр",
+  queued: "В очереди",
+  running: "Выполняется",
+  completed: "Завершён",
+  failed: "Ошибка",
+  purged: "Демо-данные удалены",
 };
 
 const INZH_LABEL: Record<string, string> = { valid: "Корректные", repaired: "Восстановлен префикс", malformed: "Некорректные", missing: "Не указаны" };
 
 export default function ImportPage() {
   const toast = useToast();
+  const { can } = useAuth();
   const jobs = useApi<Job[]>("/api/imports");
+  const dataset = useApi<{ demo_animals: number; other_animals: number; has_demo: boolean; has_real: boolean }>("/api/imports/dataset");
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [ptab, setPtab] = useState<"sheets" | "conflicts">("sheets");
   const input = useRef<HTMLInputElement>(null);
 
+  const analysing = job?.status === "previewed" && job.preview?.dry_run?.state === "running";
   useEffect(() => {
-    if (!job || !["queued", "running"].includes(job.status)) return;
+    if (!job || !(["queued", "running"].includes(job.status) || analysing)) return;
     const t = setInterval(async () => {
       const j = await api<Job>(`/api/imports/${job.id}`);
       setJob(j);
       if (j.status === "completed") {
-        toast({ kind: "success", title: "Импорт завершён", text: `Импортировано ${fmtNum(j.summary?.totals.imported)} строк` });
-        ["/api/animals", "/api/herd", "/api/anomalies", "/api/settings"].forEach(invalidate);
+        toast({ kind: "success", title: "Импорт завершён", text: `Создано записей: ${fmtNum(j.summary?.totals.imported)}` });
+        ["/api/animals", "/api/herd", "/api/anomalies", "/api/settings", "/api/imports", "/api/identity"].forEach(invalidate);
         jobs.reload();
+        dataset.reload();
       }
       if (j.status === "failed") jobs.reload();
-    }, 1200);
+    }, 1500);
     return () => clearInterval(t);
-  }, [job, toast, jobs]);
+  }, [job, analysing, toast, jobs, dataset]);
+
+  /** Start the server-side dry run: the real pipeline in a rolled-back transaction. */
+  const analyse = async (j: Job) => {
+    if (!j.preview?.can_import) return j;
+    try {
+      return await api<Job>(`/api/imports/${j.id}/dry-run`, { method: "POST" });
+    } catch {
+      return j;
+    }
+  };
 
   const upload = async (file: File) => {
     setBusy(true);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      setJob(await api<Job>("/api/imports", { form: fd }));
+      setJob(await analyse(await api<Job>("/api/imports", { form: fd })));
       setPtab("sheets");
     } catch (e) {
       toast({ kind: "error", title: "Файл не принят", text: (e as ApiError).message });
@@ -92,19 +125,36 @@ export default function ImportPage() {
   const demo = async () => {
     setBusy(true);
     try {
-      setJob(await api<Job>("/api/imports/demo", { method: "POST" }));
+      setJob(await analyse(await api<Job>("/api/imports/demo", { method: "POST" })));
     } catch (e) {
       toast({ kind: "error", title: "Ошибка", text: (e as ApiError).message });
     } finally {
       setBusy(false);
     }
   };
-  const run = async () => {
+  const run = async (replaceDemo = false) => {
     if (!job) return;
+    if (job.preview?.requires_demo_replacement && !replaceDemo) {
+      setConfirmReplace(true);
+      return;
+    }
     try {
-      setJob(await api<Job>(`/api/imports/${job.id}/run`, { method: "POST" }));
+      setConfirmReplace(false);
+      setJob(await api<Job>(`/api/imports/${job.id}/run`, { method: "POST", query: { replace_demo: replaceDemo || undefined } }));
     } catch (e) {
       toast({ kind: "error", title: "Импорт не запущен", text: (e as ApiError).message });
+    }
+  };
+  const purge = async () => {
+    try {
+      const r = await api<{ animals: number; events: number }>("/api/imports/demo/purge", { method: "POST" });
+      setConfirmPurge(false);
+      toast({ kind: "success", title: "Демо-данные удалены", text: `Животных: ${fmtNum(r.animals)}, событий: ${fmtNum(r.events)}` });
+      ["/api/animals", "/api/herd", "/api/anomalies", "/api/settings", "/api/imports", "/api/identity", "/api/milk-safety"].forEach(invalidate);
+      dataset.reload();
+      jobs.reload();
+    } catch (e) {
+      toast({ kind: "error", title: "Не удалось удалить", text: (e as ApiError).message });
     }
   };
   const p = job?.preview;
@@ -136,7 +186,7 @@ export default function ImportPage() {
               const f = e.dataTransfer.files[0];
               if (f) upload(f);
             }}
-            className={cx("card flex min-h-[280px] flex-col items-center justify-center border-2 border-dashed p-10 text-center transition-colors", drag ? "border-accent bg-accent-soft/40" : "border-line-strong")}
+            className={cx("card flex min-h-[280px] flex-col items-center justify-center border-2 border-dashed p-10 text-center transition-colors", drag ? "border-accent bg-accent-soft" : "border-line-strong")}
           >
             {busy ? (
               <>
@@ -145,7 +195,7 @@ export default function ImportPage() {
               </>
             ) : (
               <>
-                <div className="flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                <div className="flex size-12 items-center justify-center rounded-2xl bg-fill text-ink-2">
                   <Upload size={22} />
                 </div>
                 <div className="mt-4 text-[16px] font-semibold">Перетащите файл .xlsx сюда</div>
@@ -158,6 +208,22 @@ export default function ImportPage() {
             )}
           </div>
           <div className="space-y-4">
+            {dataset.data?.has_demo && (
+              <div className="card card-pad">
+                <div className="flex items-center gap-2">
+                  <span className="pill border border-warn/20 bg-warn-soft text-warn">Демо-данные</span>
+                </div>
+                <p className="mt-2 text-[12.5px] text-ink-2">
+                  В базе {fmtNum(dataset.data.demo_animals)} животных из демонстрационной книги. Реальная книга не смешивается с ними: при импорте демо-данные
+                  будут удалены (с подтверждением руководителя).
+                </p>
+                {can("settings:write") && (
+                  <button className="btn btn-secondary btn-sm mt-3 w-full text-crit" onClick={() => setConfirmPurge(true)}>
+                    <Trash2 size={14} /> Удалить демо-данные
+                  </button>
+                )}
+              </div>
+            )}
             <div className="card card-pad">
               <div className="flex items-center gap-2">
                 <FlaskConical size={16} className="text-ink-3" />
@@ -166,7 +232,7 @@ export default function ImportPage() {
               <p className="mt-2 text-[12.5px] text-ink-2">
                 Синтетические данные со структурой кейса и типичными проблемами: повторно использованные инв. № (1027, 1042, 1064, 1178, 2985), искажённые ИНЖ, варианты названий пород и групп, разные форматы дат, двойни, противоречия статусов.
               </p>
-              <button className="btn btn-secondary mt-3 w-full" onClick={demo} disabled={busy}>
+              <button className="btn btn-secondary mt-3 w-full" onClick={demo} disabled={busy || dataset.data?.has_real}>
                 Проверить демо-книгу
               </button>
             </div>
@@ -186,7 +252,7 @@ export default function ImportPage() {
       {job && (
         <div className="space-y-4">
           <div className="card card-pad flex flex-wrap items-center gap-4">
-            <FileSpreadsheet size={22} className="text-accent" />
+            <FileSpreadsheet size={22} className="text-ink-2" />
             <div className="min-w-0 flex-1">
               <div className="truncate font-semibold">{job.filename}</div>
               <div className="text-[12.5px] text-ink-3">
@@ -195,11 +261,11 @@ export default function ImportPage() {
               </div>
             </div>
             <Pill tone={job.status === "completed" ? "ok" : job.status === "failed" ? "crit" : job.status === "previewed" ? "info" : "accent"} dot>
-              {{ previewed: "Предпросмотр", queued: "В очереди", running: "Выполняется", completed: "Завершён", failed: "Ошибка" }[job.status] || job.status}
+              {JOB_STATUS[job.status] || job.status}
             </Pill>
             {job.status === "previewed" && (
-              <button className="btn btn-primary" onClick={run} disabled={!p?.can_import}>
-                Подтвердить импорт
+              <button className="btn btn-primary" onClick={() => run()} disabled={!p?.can_import || analysing}>
+                {analysing ? "Идёт проверочный прогон…" : "Подтвердить импорт"}
               </button>
             )}
           </div>
@@ -212,17 +278,33 @@ export default function ImportPage() {
                 </span>
                 <span className="tnum text-ink-2">{job.progress}%</span>
               </div>
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-sunken">
-                <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${job.progress}%` }} />
+              <div className="track mt-3 h-2">
+                <div className="bar-fill h-full transition-[width] duration-500" style={{ width: `${job.progress}%` }} />
               </div>
               <p className="mt-2 text-[12px] text-ink-3">Импорт выполняется в одной транзакции: при ошибке данные не будут частично записаны.</p>
             </div>
           )}
           {job.status === "failed" && <div className="card card-pad border-crit/30 bg-crit-soft text-[13.5px] text-crit">Импорт не выполнен: {job.error}. Данные не изменены.</div>}
-          {job.status === "completed" && job.summary && <Summary job={job} />}
+          {job.status === "completed" && job.summary && <SummaryView job={job} />}
 
           {p && job.status === "previewed" && (
             <>
+              {p.blocked_reason && (
+                <div className="flex items-start gap-3 rounded-[var(--r-xl)] border border-crit/30 bg-crit-soft p-4 text-[13px] text-crit">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                  {p.blocked_reason}
+                </div>
+              )}
+              {p.requires_demo_replacement && (
+                <div className="flex items-start gap-3 rounded-[var(--r-xl)] border border-warn/30 bg-warn-soft p-4 text-[13px]">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" />
+                  <span>
+                    В базе загружены демонстрационные данные ({fmtNum(p.dataset?.demo_animals)} животных). Реальная книга импортируется только после их удаления —
+                    {can("settings:write") ? " это будет предложено при подтверждении импорта." : " обратитесь к руководителю."}
+                  </span>
+                </div>
+              )}
+              <DryRun dr={p.dry_run} totalRows={p.total_rows} onRetry={async () => setJob(await analyse(job))} />
               {p.already_imported && (
                 <div className="flex items-start gap-3 rounded-[var(--r-xl)] border border-info/30 bg-info-soft p-4 text-[13px]">
                   <AlertTriangle size={16} className="mt-0.5 shrink-0 text-info" />
@@ -284,6 +366,52 @@ export default function ImportPage() {
         </div>
       )}
 
+      <Dialog
+        open={confirmReplace}
+        onClose={() => setConfirmReplace(false)}
+        title="Заменить демонстрационные данные?"
+        description="Демо-данные и реальная книга не хранятся вместе."
+        footer={
+          <>
+            <button className="btn btn-ghost" onClick={() => setConfirmReplace(false)}>
+              Отмена
+            </button>
+            <button className="btn btn-danger" onClick={() => run(true)} disabled={!can("settings:write")}>
+              Удалить демо-данные и импортировать
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-[13.5px] text-ink-2">
+          <p>
+            Перед импортом будут удалены все записи демонстрационной книги ({fmtNum(p?.dataset?.demo_animals)} животных, их события, ограничения и замечания), а
+            также записи, внесённые вручную по демо-животным. История заданий импорта сохраняется.
+          </p>
+          <p>Удаление и импорт выполняются в одной транзакции: если импорт завершится ошибкой, демо-данные останутся на месте.</p>
+          {!can("settings:write") && <p className="text-crit">Подтвердить замену может только руководитель.</p>}
+        </div>
+      </Dialog>
+      <Dialog
+        open={confirmPurge}
+        onClose={() => setConfirmPurge(false)}
+        title="Удалить демонстрационные данные?"
+        footer={
+          <>
+            <button className="btn btn-ghost" onClick={() => setConfirmPurge(false)}>
+              Отмена
+            </button>
+            <button className="btn btn-danger" onClick={purge}>
+              Удалить безвозвратно
+            </button>
+          </>
+        }
+      >
+        <p className="text-[13.5px] text-ink-2">
+          Будут удалены {fmtNum(dataset.data?.demo_animals)} демо-животных со всеми событиями, ограничениями на молоко и замечаниями, а также записи, внесённые
+          вручную по этим животным. Действие нельзя отменить; запись о нём попадёт в журнал аудита.
+        </p>
+      </Dialog>
+
       <section className="card mt-6 overflow-hidden">
         <div className="px-5 pt-4 pb-2">
           <h3 className="section-title">История импортов</h3>
@@ -308,7 +436,7 @@ export default function ImportPage() {
                 <td className="text-ink-2">{j.username}</td>
                 <td className="tnum text-ink-2">{fmtDateTime(j.created_at)}</td>
                 <td>
-                  <Pill tone={j.status === "completed" ? "ok" : j.status === "failed" ? "crit" : "neutral"}>{j.status}</Pill>
+                  <Pill tone={j.status === "completed" ? "ok" : j.status === "failed" ? "crit" : "neutral"}>{JOB_STATUS[j.status] || j.status}</Pill>
                 </td>
                 <td align="right" className="tnum">
                   {fmtNum(j.summary?.totals.imported)}
@@ -391,13 +519,19 @@ function Conflicts({ c }: { c: Preview["conflicts"] }) {
   );
 }
 
-function Summary({ job }: { job: Job }) {
+function SummaryView({ job }: { job: Job }) {
   const s = job.summary!;
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      {s.purged_demo && (
+        <div className="rounded-[var(--r-xl)] border border-info/30 bg-info-soft p-4 text-[13px]">
+          Перед импортом удалены демо-данные: {fmtNum(s.purged_demo.animals)} животных, {fmtNum(s.purged_demo.events)} событий.
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {[
-          ["Импортировано", s.totals.imported, "ok"],
+          ["Создано записей", s.totals.imported, "ok"],
+          ["Сопоставлено с существующими", (s.totals.matched || 0) + (s.totals.updated || 0), ""],
           ["На проверку", s.totals.review, "warn"],
           ["Пропущено (уже было)", s.totals.skipped, ""],
           ["Дубликаты строк", s.totals.duplicates, ""],
@@ -427,7 +561,8 @@ function Summary({ job }: { job: Job }) {
           <thead>
             <tr>
               <th>Лист</th>
-              <th style={{ textAlign: "right" }}>Импортировано</th>
+              <th style={{ textAlign: "right" }}>Создано</th>
+              <th style={{ textAlign: "right" }}>Сопоставлено</th>
               <th style={{ textAlign: "right" }}>На проверку</th>
               <th style={{ textAlign: "right" }}>Пропущено</th>
               <th style={{ textAlign: "right" }}>Дубликаты</th>
@@ -438,6 +573,7 @@ function Summary({ job }: { job: Job }) {
               <tr key={x.sheet}>
                 <td className="font-sans font-medium">{x.sheet}</td>
                 <td align="right">{fmtNum(x.imported)}</td>
+                <td align="right">{fmtNum((x.matched || 0) + (x.updated || 0))}</td>
                 <td align="right" className={x.review ? "text-warn" : ""}>
                   {fmtNum(x.review)}
                 </td>
@@ -484,6 +620,81 @@ function ReviewRows({ jobId }: { jobId: number }) {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+const RES_LABEL: Record<string, string> = {
+  resolved: "Связано уверенно",
+  resolved_low: "Низкая уверенность",
+  ambiguous: "Неоднозначно",
+  unresolved: "Животное не найдено",
+};
+
+/** Result of the server-side dry run (real pipeline, rolled back) — not an estimate. */
+function DryRun({ dr, totalRows, onRetry }: { dr?: Preview["dry_run"]; totalRows: number; onRetry: () => void }) {
+  if (!dr) return null;
+  if (dr.state === "running")
+    return (
+      <div className="card card-pad flex items-center gap-3 text-[13.5px]">
+        <Loader2 size={16} className="animate-spin text-ink-2" />
+        <div>
+          <div className="font-medium">Проверочный прогон импорта…</div>
+          <div className="text-[12.5px] text-ink-3">Книга обрабатывается той же логикой, что и при импорте, но ничего не записывается. Для большой книги это около минуты.</div>
+        </div>
+      </div>
+    );
+  if (dr.state === "failed")
+    return (
+      <div className="card card-pad flex items-center justify-between gap-3 text-[13px]">
+        <span className="text-crit">Проверочный прогон не выполнен: {dr.error}</span>
+        <button className="btn btn-secondary btn-sm" onClick={onRetry}>
+          Повторить
+        </button>
+      </div>
+    );
+  const s = dr.summary!;
+  const t = s.totals;
+  const res = s.resolution || {};
+  const cells: [string, number | undefined, string?, string?][] = [
+    ["Строк в книге", totalRows],
+    ["Будет создано", t.imported, "ok", "новые животные и события"],
+    ["Совпадёт с базой", t.matched, undefined, "запись уже есть — не дублируется"],
+    ["Дополнит записи", t.updated, undefined, "заполнит пустые поля реестра"],
+    ["Уже импортировано", t.skipped, undefined, "та же строка загружалась ранее"],
+    ["На ручную проверку", t.review, "warn", "неуверенная привязка к животному"],
+    ["Дубликаты строк", t.duplicates, undefined, "полные копии внутри файла"],
+    ["Ошибки / предупреждения", undefined, undefined, `${fmtNum(t.errors)} / ${fmtNum(t.warnings)}`],
+  ];
+  return (
+    <div className="card card-pad">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="section-title">Результат проверочного прогона</h3>
+        <span className="text-[12px] text-ink-3">рассчитано по фактической логике импорта · в базу ничего не записано</span>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+        {cells.map(([l, v, tone, hint]) => (
+          <div key={l}>
+            <div className="text-[12.5px] text-ink-2">{l}</div>
+            <div className={cx("tnum mt-1 text-[22px] leading-none font-semibold", tone === "ok" && "text-ok", tone === "warn" && v ? "text-warn" : "")}>
+              {v === undefined ? hint : fmtNum(v)}
+            </div>
+            {v !== undefined && hint && <div className="mt-1 text-[11.5px] text-ink-3">{hint}</div>}
+          </div>
+        ))}
+      </div>
+      {Object.keys(res).length > 0 && (
+        <div className="mt-5 border-t border-line-soft pt-4">
+          <div className="eyebrow mb-2">Сопоставление событий с животными</div>
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(res).map(([k, v]) => (
+              <Pill key={k} tone={k === "resolved" ? "ok" : k === "resolved_low" ? "info" : k === "ambiguous" ? "warn" : "crit"}>
+                {RES_LABEL[k] || k}: {fmtNum(v)}
+              </Pill>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

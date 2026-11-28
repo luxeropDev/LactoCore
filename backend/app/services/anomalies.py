@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import farm_today
 from app.models import (
     Animal,
     Anomaly,
@@ -78,7 +79,7 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                                                   Animal.status, Animal.sex, Animal.notes, Animal.source_sheet, Animal.source_row,
                                                   Animal.current_group_id, Animal.origin_type)).all()}
     c = _Collector(animals)
-    today = date.today()
+    today = farm_today()
 
     # ------------------------------------------------------------------ identity
     for a in animals.values():

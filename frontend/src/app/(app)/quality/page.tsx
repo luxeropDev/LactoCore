@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Pill, SeverityDot, SeverityPill } from "@/components/ui/Badges";
 import { type Col, DataTable, selectColumn } from "@/components/ui/DataTable";
+import { IDENTITY_CODES, IDENTITY_ENTITIES, IdentityPanel } from "@/components/quality/IdentityPanel";
 import { Dialog, Field } from "@/components/ui/Dialog";
 import { PageHeader, Pagination, Seg } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
@@ -143,7 +144,7 @@ function Inner() {
           </div>
         </div>
         {(["critical", "high", "medium", "low"] as const).map((k) => (
-          <button key={k} onClick={() => setSeverity(severity === k ? "" : k)} className={cx("card card-pad text-left transition-colors", severity === k && "ring-2 ring-accent")}>
+          <button key={k} onClick={() => setSeverity(severity === k ? "" : k)} className={cx("card card-pad text-left transition-colors", severity === k && "ring-1 ring-line-strong bg-surface-2")}>
             <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
               <SeverityDot severity={k} /> {SEVERITY_LABEL[k]}
             </div>
@@ -154,12 +155,12 @@ function Inner() {
       <div className="grid gap-4 xl:grid-cols-[260px_1fr]">
         <aside className="card h-fit p-2">
           <div className="eyebrow px-2.5 pt-2 pb-1.5">Категории</div>
-          <button onClick={() => { setCategory(""); setCode(""); }} className={cx("flex w-full justify-between rounded-[10px] px-2.5 py-2 text-[13px]", !category && !code ? "bg-hover font-medium" : "hover:bg-hover")}>
+          <button onClick={() => { setCategory(""); setCode(""); }} className={cx("flex w-full justify-between rounded-[10px] px-2.5 py-2 text-[13px]", !category && !code ? "bg-fill-strong font-medium" : "hover:bg-fill")}>
             Все <span className="tnum text-ink-3">{Object.values(s?.by_category || {}).reduce((a, b) => a + b, 0)}</span>
           </button>
           {s &&
             Object.entries(s.categories).map(([k, l]) => (
-              <button key={k} onClick={() => { setCategory(k); setCode(""); }} className={cx("flex w-full justify-between rounded-[10px] px-2.5 py-2 text-[13px]", category === k && !code ? "bg-hover font-medium" : "hover:bg-hover")}>
+              <button key={k} onClick={() => { setCategory(k); setCode(""); }} className={cx("flex w-full justify-between rounded-[10px] px-2.5 py-2 text-[13px]", category === k && !code ? "bg-fill-strong font-medium" : "hover:bg-fill")}>
                 {l} <span className="tnum text-ink-3">{s.by_category[k] || 0}</span>
               </button>
             ))}
@@ -168,7 +169,7 @@ function Inner() {
             {s?.by_code
               .filter((c) => !category || c.category === category)
               .map((c) => (
-                <button key={c.code} onClick={() => setCode(code === c.code ? "" : c.code)} className={cx("flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px]", code === c.code ? "bg-hover font-medium" : "hover:bg-hover")}>
+                <button key={c.code} onClick={() => setCode(code === c.code ? "" : c.code)} className={cx("flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px]", code === c.code ? "bg-fill-strong font-medium" : "hover:bg-fill")}>
                   <SeverityDot severity={c.severity} />
                   <span className="flex-1 truncate">{c.title}</span>
                   <span className="tnum text-ink-3">{c.count}</span>
@@ -177,7 +178,7 @@ function Inner() {
           </div>
         </aside>
         <div className="card min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+          <div className="flex flex-wrap items-center gap-2 border-b border-line-soft p-3">
             <div className="relative min-w-[200px] flex-1">
               <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
               <input className="input pl-9" placeholder="Поиск по описанию, инв. №, ИНЖ" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -190,7 +191,7 @@ function Inner() {
             </select>
           </div>
           {selected.length > 0 && (
-            <div className="flex items-center gap-2 border-b border-line bg-accent-soft/60 px-4 py-2 text-[13px]">
+            <div className="flex items-center gap-2 border-b border-line-soft bg-fill px-4 py-2 text-[13px]">
               <span className="font-medium">Выбрано: {selected.length}</span>
               <button className="btn btn-secondary btn-sm" onClick={() => setBulk(true)}>
                 Изменить статус
@@ -248,7 +249,7 @@ function AnomalyDialog({ a, onClose, onDone, canResolve, userName }: { a: Anomal
     <Dialog
       open
       onClose={onClose}
-      width={640}
+      width={720}
       title={a.title}
       description={
         <span className="flex flex-wrap items-center gap-2">
@@ -281,8 +282,8 @@ function AnomalyDialog({ a, onClose, onDone, canResolve, userName }: { a: Anomal
       <div className="space-y-4 text-[13.5px]">
         <p className="leading-relaxed">{a.description}</p>
         {a.suggested_action && (
-          <div className="rounded-xl bg-accent-soft px-3.5 py-2.5 text-accent-soft-ink">
-            <span className="font-semibold">Рекомендуемое действие: </span>
+          <div className="rounded-xl bg-fill px-3.5 py-2.5 text-ink-2">
+            <span className="font-semibold text-ink">Рекомендуемое действие: </span>
             {a.suggested_action}
           </div>
         )}
@@ -326,6 +327,16 @@ function AnomalyDialog({ a, onClose, onDone, canResolve, userName }: { a: Anomal
               ))}
             </div>
           </div>
+        )}
+        {canResolve && a.entity_type && a.entity_id && IDENTITY_ENTITIES.includes(a.entity_type) && IDENTITY_CODES.includes(a.code) && !["resolved", "dismissed"].includes(a.status) && (
+          <IdentityPanel
+            entityType={a.entity_type}
+            entityId={a.entity_id}
+            onResolved={() => {
+              onClose();
+              onDone();
+            }}
+          />
         )}
         {canResolve ? (
           <div className="grid gap-3 sm:grid-cols-[1fr_200px]">

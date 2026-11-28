@@ -19,6 +19,8 @@ def dashboard(months: int = Query(12, ge=1, le=120), db: Session = Depends(get_d
         data["data_quality"] = None
     if not current.has(P.MILK_READ):
         data["productivity"] = []
+    if not current.has(P.AUDIT_READ):  # who-did-what comes from the audit log
+        data["recent_actions"] = []
     return data
 
 

@@ -96,7 +96,18 @@ export function DataTable<T>({
                   <tr
                     key={row.id}
                     onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-                    className={cx(onRowClick && "cursor-pointer", row.getIsSelected() && "bg-accent-soft/50")}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={
+                      onRowClick
+                        ? (e) => {
+                            if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+                              e.preventDefault();
+                              onRowClick(row.original);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={cx(onRowClick && "cursor-pointer focus-visible:bg-hover focus-visible:outline-none", row.getIsSelected() && "bg-accent-soft")}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const meta = (cell.column.columnDef as Col<T>).meta;

@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import bindparam, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import farm_today
 from app.core.config import get_settings
 from app.etl import normalize as N
 from app.etl.reader import SheetData, WorkbookData, row_hash
@@ -45,16 +46,20 @@ from app.models import (
 )
 
 log = logging.getLogger("boviid.etl")
-TODAY = date.today
+TODAY = farm_today
 
 
 # ---------------------------------------------------------------------------- dictionaries
 
 def ensure_dictionaries(db: Session) -> None:
-    existing = {g.code for g in db.scalars(select(TechGroup))}
+    existing = {g.code: g for g in db.scalars(select(TechGroup))}
     for code, name, cat, sort, _ in N.GROUPS:
-        if code not in existing:
+        g = existing.get(code)
+        if g is None:
             db.add(TechGroup(code=code, name=name, category=cat, sort_order=sort, is_system=True))
+        elif g.is_system and (g.name != name or g.category != cat):
+            # canonical names of system groups follow the code dictionary (ids stay stable)
+            g.name, g.category = name, cat
     existing_b = {b.code for b in db.scalars(select(Breed))}
     for code, name, aliases in N.BREEDS:
         if code not in existing_b:
@@ -144,15 +149,29 @@ class Stats:
     review: Counter = field(default_factory=Counter)
     skipped: Counter = field(default_factory=Counter)
     duplicates: Counter = field(default_factory=Counter)
+    matched: Counter = field(default_factory=Counter)  # row describes a record that already exists → nothing created
+    updated: Counter = field(default_factory=Counter)  # existing registry record, empty fields filled from the row
     errors: Counter = field(default_factory=Counter)
     warnings: Counter = field(default_factory=Counter)
+    resolution: Counter = field(default_factory=Counter)  # identity resolution outcome of event rows
+
+
+# Ledger statuses whose row hash means "this exact source row is already reflected in the database".
+KNOWN_STATUSES = ("imported", "review", "matched", "updated")
+
+
+def _k(v: Any) -> str:
+    return N.fold(str(v)) if v not in (None, "") else ""
 
 
 class ImportPipeline:
     STAGES = ["bulls", "registry", "departures", "pedigree", "movements", "inseminations", "calvings", "milk", "vet", "vet_events", "derived", "anomalies"]
 
-    def __init__(self, db: Session, job: ImportJob, wb: WorkbookData, progress: Callable[[int, str], None] | None = None):
+    def __init__(self, db: Session, job: ImportJob, wb: WorkbookData, progress: Callable[[int, str], None] | None = None,
+                 dry_run: bool = False):
         self.db = db
+        self.dry_run = dry_run  # caller rolls the transaction back; anomaly detection is skipped
+        self.existing_keys: dict[str, set] = {}
         self.job = job
         self.wb = wb
         self.progress = progress or (lambda p, s: None)
@@ -180,8 +199,8 @@ class ImportPipeline:
                    entity_id: int | None = None, message: str | None = None):
         self.ledger.append(ImportSourceRecord(job_id=self.job.id, sheet=sd.spec.title, row_number=row, row_hash=h, status=status,
                                               entity_type=entity_type, entity_id=entity_id, message=message, raw=raw))
-        {"imported": self.stats.imported, "review": self.stats.review, "skipped": self.stats.skipped,
-         "duplicate": self.stats.duplicates, "error": self.stats.errors}.get(status, self.stats.skipped)[sd.spec.title] += 1
+        {"imported": self.stats.imported, "review": self.stats.review, "skipped": self.stats.skipped, "matched": self.stats.matched,
+         "updated": self.stats.updated, "duplicate": self.stats.duplicates, "error": self.stats.errors}.get(status, self.stats.skipped)[sd.spec.title] += 1
 
     def check_row(self, sd: SheetData, row: int, raw: dict, ordinal: bool = False) -> str | None:
         """Returns the row hash, or None if the row must be skipped (already imported or duplicate)."""
@@ -242,12 +261,51 @@ class ImportPipeline:
         self.db.flush()
 
     def _apply_resolution(self, obj: Any, f: dict, res: Resolution):
+        self.stats.resolution[res.status] += 1
         obj.animal_id = res.animal_id
         obj.inventory_raw = N.clean_str(f.get("inventory"))
         obj.inzh_raw = N.clean_str(f.get("inzh")) if "inzh" in f else None
         obj.resolution_status = res.status
         obj.resolution_confidence = res.confidence
         obj.resolution_note = res.note
+
+    # ----------------------------------------------------------- cross-import matching
+    # A row whose hash is new may still describe an event that already exists (the workbook was
+    # re-exported with a corrected cell, or the event was entered by hand). Such rows are matched to the
+    # existing record instead of creating a second one. Rows of the *same* file are never matched to each
+    # other this way: two identical-key rows in one file are kept as distinct events.
+    _NATURAL_KEYS: dict[str, tuple[Any, tuple[str, ...]]] = {
+        "insemination": (Insemination, ("animal_id", "event_date")),
+        "calving": (Calving, ("animal_id", "event_date")),
+        "milk": (MilkMeasurement, ("animal_id", "event_date")),
+        "vet_record": (VeterinaryRecord, ("animal_id", "event_date", "diagnosis")),
+        "movement": (GroupMovement, ("animal_id", "event_date", "to_group_id", "to_group_raw")),
+        "departure": (Departure, ("animal_id",)),
+        "vet_event": (VeterinaryEvent, ("event_date", "title", "scope", "group_id", "animal_id")),
+    }
+
+    @staticmethod
+    def _key(entity: str, r: tuple) -> tuple:
+        if entity == "vet_record":
+            return (r[0], r[1], _k(r[2]))
+        if entity == "movement":
+            return (r[0], r[1], r[2] or _k(r[3]))
+        if entity == "vet_event":
+            return (r[0], _k(r[1]), r[2], r[3], r[4])
+        return tuple(r)
+
+    def _seen(self, entity: str, key: tuple) -> bool:
+        if entity not in self.existing_keys:
+            model, cols = self._NATURAL_KEYS[entity]
+            q = select(*[getattr(model, c) for c in cols]).where((model.source_job_id.is_(None)) | (model.source_job_id != self.job.id))
+            if entity != "vet_event":
+                q = q.where(model.animal_id.is_not(None))
+            self.existing_keys[entity] = {self._key(entity, tuple(r)) for r in self.db.execute(q)}
+        return key in self.existing_keys[entity]
+
+    def _matched(self, sd: SheetData, row: int, h: str, raw: dict, entity: str) -> None:
+        self.ledger_add(sd, row, h, "matched", raw, entity, None,
+                        "событие уже есть в базе (предыдущий импорт или ручной ввод) — повторно не создано")
 
     def _src(self, sd: SheetData, row: int, raw: dict) -> dict:
         return {"source_job_id": self.job.id, "source_sheet": sd.spec.title, "source_row": row, "raw": raw}
@@ -269,7 +327,7 @@ class ImportPipeline:
         self.groups = {g.code: g for g in db.scalars(select(TechGroup))}
         self.breeds = {b.code: b for b in db.scalars(select(Breed))}
         for sheet, h in db.execute(select(ImportSourceRecord.sheet, ImportSourceRecord.row_hash).where(
-                ImportSourceRecord.status.in_(["imported", "review"]))):
+                ImportSourceRecord.status.in_(KNOWN_STATUSES))):
             self.known_hashes[sheet].add(h)
         steps: list[tuple[str, Callable[[], None]]] = [
             ("Справочник быков", self.import_bulls),
@@ -288,6 +346,8 @@ class ImportPipeline:
             self.progress(int(i / (len(steps) + 1) * 100), label)
             fn()
             self.flush_ledger()
+        if self.dry_run:
+            return self.summary({"detected": None, "note": "в проверочном прогоне аномалии не пересчитываются"})
         self.progress(92, "Проверка качества данных")
         from app.services.anomalies import detect_anomalies
 
@@ -295,22 +355,33 @@ class ImportPipeline:
         return self.summary(anomaly_stats)
 
     def summary(self, anomaly_stats: dict) -> dict[str, Any]:
-        sheets = sorted(set(self.stats.imported) | set(self.stats.review) | set(self.stats.skipped) | set(self.stats.duplicates) | set(self.stats.errors))
+        st = self.stats
+        titles = {s.spec.title for s in self.wb.sheets.values()}
+        sheets = sorted(titles & (set(st.imported) | set(st.review) | set(st.skipped) | set(st.duplicates) | set(st.matched)
+                                  | set(st.updated) | set(st.errors)))
         return {
             "sheets": [{
                 "sheet": s,
-                "imported": self.stats.imported.get(s, 0),
-                "review": self.stats.review.get(s, 0),
-                "skipped": self.stats.skipped.get(s, 0),
-                "duplicates": self.stats.duplicates.get(s, 0),
-                "errors": self.stats.errors.get(s, 0),
+                "imported": st.imported.get(s, 0),
+                "review": st.review.get(s, 0),
+                "matched": st.matched.get(s, 0),
+                "updated": st.updated.get(s, 0),
+                "skipped": st.skipped.get(s, 0),
+                "duplicates": st.duplicates.get(s, 0),
+                "errors": st.errors.get(s, 0),
             } for s in sheets],
             "totals": {
-                "imported": sum(self.stats.imported.values()),
-                "review": sum(self.stats.review.values()),
-                "skipped": sum(self.stats.skipped.values()),
-                "duplicates": sum(self.stats.duplicates.values()),
+                "imported": sum(st.imported.values()),
+                "review": sum(st.review.values()),
+                "matched": sum(st.matched.values()),
+                "updated": sum(st.updated.values()),
+                "skipped": sum(st.skipped.values()),
+                "duplicates": sum(st.duplicates.values()),
+                "errors": sum(v for k, v in st.errors.items() if k.isupper()),
+                "warnings": sum(st.warnings.values()),
             },
+            "resolution": dict(st.resolution),
+            "dry_run": self.dry_run,
             "issues_by_code": {**{k: v for k, v in self.stats.errors.items() if k.isupper()}, **dict(self.stats.warnings)},
             "unknown_groups": dict(self.unknown_groups),
             "unknown_breeds": dict(self.unknown_breeds),
@@ -364,8 +435,12 @@ class ImportPipeline:
             return
         pattern = self.settings.inzh_pattern
         existing_by_inzh: dict[str, list[Animal]] = defaultdict(list)
-        for a in self.db.scalars(select(Animal).where(Animal.inzh.is_not(None))):
-            existing_by_inzh[a.inzh].append(a)
+        existing_by_inv_birth: dict[tuple[str, date], list[Animal]] = defaultdict(list)
+        for a in self.db.scalars(select(Animal)):
+            if a.inzh:
+                existing_by_inzh[a.inzh].append(a)
+            if a.inventory_number and a.birth_date:
+                existing_by_inv_birth[(a.inventory_number, a.birth_date)].append(a)
         created: list[tuple[Animal, int, dict, str, str | None]] = []
         for row, f, raw in sd.rows:
             h = self.check_row(sd, row, raw)
@@ -375,12 +450,26 @@ class ImportPipeline:
             inzh = N.normalize_inzh(f.get("inzh"), pattern)
             birth = self.date_of(sd, row, f.get("birth_date"), "birth_date", required=True)
             arrival = self.date_of(sd, row, f.get("arrival_date"), "arrival_date", required=False)
-            # re-import of an animal already in the database (same INZh + birth date) → link, don't duplicate
+            # Re-import of an animal that is already in the database → link, never duplicate.
+            # Strong key: valid INZh + birth date. Without a usable INZh: inventory number + birth date
+            # (an inventory number alone is reused over time and is never enough).
+            match: list[Animal] = []
+            how = ""
             if inzh.value and existing_by_inzh.get(inzh.value):
                 match = [a for a in existing_by_inzh[inzh.value] if a.birth_date == birth and a.source_job_id != self.job.id]
-                if len(match) == 1:
-                    self.ledger_add(sd, row, h, "skipped", raw, "animal", match[0].id, "животное уже есть в базе (совпали ИНЖ и дата рождения)")
-                    continue
+                how = "совпали ИНЖ и дата рождения"
+            elif not inzh.value and inv and birth:
+                match = [a for a in existing_by_inv_birth.get((inv, birth), []) if a.source_job_id != self.job.id]
+                sex = N.normalize_sex(f.get("sex"))
+                match = [a for a in match if not (sex and a.sex and a.sex != sex)]
+                how = "совпали инв. № и дата рождения (ИНЖ не указан или некорректен)"
+            if len(match) == 1:
+                self._merge_registry_row(sd, row, h, raw, f, match[0], how)
+                continue
+            if len(match) > 1:
+                self.issue("warning", "AMBIGUOUS_REGISTRY_MATCH", sd.spec.title, row,
+                           f"Строка реестра подходит к {len(match)} животным в базе ({how}) — создана новая запись, требуется проверка",
+                           sd.columns.get("inventory"), inv)
             if inzh.status in ("malformed",):
                 self.issue("warning", "MALFORMED_INZH", sd.spec.title, row, f"ИНЖ «{inzh.raw}»: {inzh.note}", sd.columns.get("inzh"), inzh.raw)
             if not inv:
@@ -435,6 +524,47 @@ class ImportPipeline:
                                              valid_from=animal.arrival_date, is_current=True, source=sd.spec.title))
         self._build_index()
 
+    # Fields a later workbook may fill in for an animal that already exists. Values are never
+    # overwritten silently: differences are reported as warnings for a person to review.
+    _FILLABLE = ("name", "sex", "breed_id", "breed_raw", "mother_ref_raw", "father_bull_id", "father_ref_raw", "origin_type", "origin_raw",
+                 "origin_country", "foreign_id", "arrival_date", "notes")
+
+    def _merge_registry_row(self, sd: SheetData, row: int, h: str, raw: dict, f: dict, a: Animal, how: str) -> None:
+        bcode, _ = N.normalize_breed(f.get("breed"))
+        father_id, father_raw = self.bull_for(f.get("father"))
+        incoming = {
+            "name": N.clean_str(f.get("name")), "sex": N.normalize_sex(f.get("sex")), "breed_id": self.breeds[bcode].id if bcode else None,
+            "breed_raw": N.clean_str(f.get("breed")), "mother_ref_raw": N.clean_str(f.get("mother")), "father_bull_id": father_id,
+            "father_ref_raw": father_raw, "origin_type": N.normalize_origin(f.get("origin")), "origin_raw": N.clean_str(f.get("origin")),
+            "origin_country": N.clean_str(f.get("country")), "foreign_id": N.clean_str(f.get("foreign_id")),
+            "arrival_date": N.parse_date(f.get("arrival_date"))[0], "notes": N.clean_str(f.get("notes")),
+        }
+        filled, differs = [], []
+        for k in self._FILLABLE:
+            new, old = incoming[k], getattr(a, k)
+            if new is None:
+                continue
+            if old is None:
+                setattr(a, k, new)
+                filled.append(k)
+            elif k in ("name", "sex", "arrival_date") and old != new:
+                differs.append(f"{k}: «{old}» → «{new}»")
+        if a.current_group_id is None and a.group_raw is None and N.clean_str(f.get("group")):
+            a.current_group_id, a.group_raw = self.group_id(sd, row, f.get("group")), N.clean_str(f.get("group"))
+            filled.append("group")
+        status_raw = N.clean_str(f.get("status"))
+        status = N.normalize_status(status_raw)
+        if status and status != a.status:
+            # a status change in the source (e.g. active → sold) is flagged, not applied: departures drive status
+            differs.append(f"статус: «{a.status}» → «{status_raw}»")
+        if differs:
+            a.needs_review = True
+            self.issue("warning", "REGISTRY_VALUE_CHANGED", sd.spec.title, row,
+                       f"Животное уже есть в базе (#{a.id}); значения в файле отличаются: {'; '.join(differs)}. Изменения не применены — проверьте вручную.")
+        status_l = "updated" if filled else "matched"
+        msg = f"животное уже есть в базе ({how})" + (f"; заполнены пустые поля: {', '.join(filled)}" if filled else "")
+        self.ledger_add(sd, row, h, status_l, raw, "animal", a.id, msg)
+
     def _build_index(self):
         cands = []
         rows = self.db.execute(select(Animal.id, Animal.inventory_number, Animal.birth_date, Animal.arrival_date, Animal.departure_date, Animal.inzh,
@@ -460,6 +590,9 @@ class ImportPipeline:
                 continue
             d = self.date_of(sd, row, f.get("date"), "date")
             res = self.resolve(f, d)
+            if res.animal_id and self._seen("departure", (res.animal_id,)):
+                self._matched(sd, row, h, raw, "departure")
+                continue
             dep = Departure(event_date=d, departure_type=N.normalize_departure_type(f.get("kind")), departure_type_raw=N.clean_str(f.get("kind")),
                             reason=N.clean_str(f.get("reason")), destination=N.clean_str(f.get("destination")),
                             weight_kg=N.parse_float(f.get("weight"))[0], **self._src(sd, row, raw))
@@ -501,7 +634,11 @@ class ImportPipeline:
                 continue
             d = self.date_of(sd, row, f.get("date"), "date")
             res = self.resolve(f, d)
-            m = GroupMovement(event_date=d, from_group_id=self.group_id(sd, row, f.get("from_group")), to_group_id=self.group_id(sd, row, f.get("to_group")),
+            to_gid = self.group_id(sd, row, f.get("to_group"))
+            if res.animal_id and d and self._seen("movement", (res.animal_id, d, to_gid or _k(N.clean_str(f.get("to_group"))))):
+                self._matched(sd, row, h, raw, "movement")
+                continue
+            m = GroupMovement(event_date=d, from_group_id=self.group_id(sd, row, f.get("from_group")), to_group_id=to_gid,
                               from_group_raw=N.clean_str(f.get("from_group")), to_group_raw=N.clean_str(f.get("to_group")),
                               responsible=N.clean_str(f.get("responsible")), reason=N.clean_str(f.get("reason")), **self._src(sd, row, raw))
             self._apply_resolution(m, f, res)
@@ -526,6 +663,9 @@ class ImportPipeline:
                 continue
             d = self.date_of(sd, row, f.get("date"), "date")
             res = self.resolve(f, d)
+            if res.animal_id and d and self._seen("insemination", (res.animal_id, d)):
+                self._matched(sd, row, h, raw, "insemination")
+                continue
             bull_id, bull_raw = self.bull_for(f.get("bull"))
             if bull_raw and not bull_id:
                 self.issue("warning", "UNRESOLVED_BULL", sd.spec.title, row, f"Бык «{bull_raw}» не найден в справочнике", sd.columns.get("bull"), bull_raw)
@@ -561,6 +701,10 @@ class ImportPipeline:
         for key in order:
             items = groups[key]
             row, f, raw, h, res, d = items[0]
+            if res.animal_id and d and self._seen("calving", (res.animal_id, d)):
+                for r2, _f2, raw2, h2, _res2, _d2 in items:
+                    self._matched(sd, r2, h2, raw2, "calving")
+                continue
             lact, lerr = N.parse_int(f.get("lactation"))
             course_raw = N.clean_str(f.get("course"))
             notes = [N.clean_str(x[1].get("notes")) for x in items if N.clean_str(x[1].get("notes"))]
@@ -601,6 +745,9 @@ class ImportPipeline:
                 continue
             d = self.date_of(sd, row, f.get("date"), "date")
             res = self.resolve(f, d)
+            if res.animal_id and d and self._seen("milk", (res.animal_id, d)):
+                self._matched(sd, row, h, raw, "milk")
+                continue
             vals = {}
             valid = True
             for fld, lo, hi in (("milk", 0, 80), ("fat", 1.5, 9.0), ("protein", 1.5, 6.5), ("scc", 1, 20000)):
@@ -633,6 +780,9 @@ class ImportPipeline:
             res = self.resolve(f, d)
             dur, _ = N.parse_int(f.get("duration"))
             dx = N.clean_str(f.get("diagnosis"))
+            if res.animal_id and d and self._seen("vet_record", (res.animal_id, d, _k(dx))):
+                self._matched(sd, row, h, raw, "vet_record")
+                continue
             v = VeterinaryRecord(event_date=d, diagnosis=dx, diagnosis_category=N.diagnosis_category(dx), treatment=N.clean_str(f.get("treatment")),
                                  medication=N.clean_str(f.get("medication")), dose=N.clean_str(f.get("dose")), duration_days=dur,
                                  end_date=(d + timedelta(days=dur - 1)) if d and dur and dur > 0 else None,
@@ -660,6 +810,9 @@ class ImportPipeline:
                 scope = "animal"
             elif gid or N.clean_str(f.get("group")):
                 scope = "group"
+            if d and self._seen("vet_event", (d, _k(title), scope, gid, res.animal_id)):
+                self._matched(sd, row, h, raw, "vet_event")
+                continue
             cnt, _ = N.parse_int(f.get("count"))
             ev = VeterinaryEvent(event_date=d, event_type=N.normalize_vet_event_type(f.get("kind"), title), title=title,
                                  product=N.clean_str(f.get("product")), scope=scope, group_id=gid, responsible=N.clean_str(f.get("responsible")),

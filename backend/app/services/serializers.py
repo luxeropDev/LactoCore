@@ -4,7 +4,15 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from app.etl.normalize import CALVING_COURSE_LABELS, DIAGNOSIS_CATEGORY_LABELS, ORIGIN_LABELS, STATUS_LABELS, US_LABELS, VET_EVENT_LABELS
+from app.core.clock import farm_today
+from app.etl.normalize import (
+    CALVING_COURSE_LABELS,
+    DIAGNOSIS_CATEGORY_LABELS,
+    ORIGIN_LABELS,
+    STATUS_LABELS,
+    US_LABELS,
+    VET_EVENT_LABELS,
+)
 from app.models import (
     Animal,
     Calving,
@@ -26,7 +34,7 @@ RESOLUTION_LABELS = {"resolved": "Сопоставлено", "resolved_low": "Н
 def age_text(birth: date | None, on: date | None = None) -> str | None:
     if not birth:
         return None
-    on = on or date.today()
+    on = on or farm_today()
     months = (on.year - birth.year) * 12 + on.month - birth.month - (1 if on.day < birth.day else 0)
     if months < 0:
         return None
@@ -41,7 +49,7 @@ def age_text(birth: date | None, on: date | None = None) -> str | None:
 def age_months(birth: date | None, on: date | None = None) -> int | None:
     if not birth:
         return None
-    on = on or date.today()
+    on = on or farm_today()
     return (on.year - birth.year) * 12 + on.month - birth.month - (1 if on.day < birth.day else 0)
 
 
@@ -155,13 +163,27 @@ def departure(o: Departure) -> dict:
 
 
 def restriction(o: MilkRestriction) -> dict:
-    today = date.today()
+    today = farm_today()
     effective = o.status
     if o.status == "active" and o.end_date and o.end_date < today:
         effective = "expired"
     days_left = (o.end_date - today).days if o.end_date and o.status == "active" else None
     return {"id": o.id, "animal_id": o.animal_id, "vet_record_id": o.vet_record_id, "medication": o.medication,
             "start_date": d(o.start_date), "end_date": d(o.end_date), "basis": o.basis, "status": o.status, "effective_status": effective,
-            "days_left": days_left, "created_by": o.created_by_name, "created_at": o.created_at.isoformat() if o.created_at else None,
+            "days_left": days_left,
+            # No verified end date: milk stays excluded until a veterinarian sets the end or lifts it. Never inferred.
+            "end_unverified": o.status == "active" and o.end_date is None,
+            "created_by": o.created_by_name, "created_at": o.created_at.isoformat() if o.created_at else None,
             "closed_by": o.closed_by_name, "closed_at": o.closed_at.isoformat() if o.closed_at else None, "close_note": o.close_note,
             "history": o.history or []}
+
+
+def restriction_covers(o: MilkRestriction, on: date) -> bool:
+    """Was milk from this animal under this restriction on the given farm date?"""
+    if o.status == "cancelled" or o.start_date is None or on < o.start_date:
+        return False
+    if o.end_date and on > o.end_date:
+        return False
+    if o.status == "lifted" and o.closed_at and on > o.closed_at.date():
+        return False
+    return True

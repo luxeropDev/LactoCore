@@ -21,8 +21,10 @@ function useSubmit(onClose: () => void, onSaved?: () => void) {
     setBusy(true);
     setServerError(null);
     try {
-      await api(url, { method, body });
+      const res = await api<{ restriction_warning?: string } | undefined>(url, { method, body });
       toast({ kind: "success", title: success });
+      // server-side milk-safety check: the record is saved, but the milk must not go to the bulk tank
+      if (res && typeof res === "object" && res.restriction_warning) toast({ kind: "error", title: "Ограничение на молоко", text: res.restriction_warning });
       ["/api/animals", "/api/reproduction", "/api/calvings", "/api/productivity", "/api/veterinary", "/api/movements", "/api/departures", "/api/milk-safety", "/api/herd", "/api/anomalies", "/api/veterinary-events"].forEach(invalidate);
       onClose();
       onSaved?.();

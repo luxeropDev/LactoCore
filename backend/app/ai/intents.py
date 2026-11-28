@@ -20,6 +20,7 @@ from sqlalchemy import Select, and_, case, extract, func, or_, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import aliased
 
+from app.core.clock import farm_today
 from app.core.permissions import P
 from app.etl.normalize import GROUPS, normalize_group
 from app.models import (
@@ -59,6 +60,23 @@ class MovedParam(GroupParam):
 
 class DaysParam(BaseModel):
     days: int = Field(30, ge=1, le=3650)
+
+
+class PeriodParam(BaseModel):
+    """Either a calendar year or the last N days (counted back from the last data date)."""
+    days: int | None = Field(None, ge=1, le=3650, description="Последние N дней; игнорируется, если указан год")
+    year: int | None = Field(None, ge=2000, le=2100, description="Календарный год")
+
+
+def _period(p: PeriodParam, ctx: Ctx, col, default_days: int | None = 30):
+    """Returns (where-clauses, human label, notes)."""
+    if p.year:
+        return [extract("year", col) == p.year], f"за {p.year} год", []
+    days = p.days or default_days
+    if days is None:
+        return [], "за весь период", []
+    return [col > ctx.as_of - timedelta(days=days), col <= ctx.as_of], f"за {days} дн.", \
+        [f"Период отсчитан от последней даты данных ({ctx.as_of:%d.%m.%Y})."]
 
 
 class YearParam(BaseModel):
@@ -210,12 +228,68 @@ def b_high_scc(p: SccParam, ctx: Ctx):
         ["Только последние измерения за 60 дней до последней даты данных.", "Повышенный СОМК — показатель для проверки, а не диагноз."]
 
 
-def b_insemination_count(p: YearParam, ctx: Ctx):
-    year = p.year or ctx.as_of.year
-    q = select(func.count(Insemination.id).label("count"), func.count(func.distinct(Insemination.animal_id)).label("animals")) \
-        .where(extract("year", Insemination.event_date) == year)
-    return q, [{"key": "count", "label": "Осеменений"}, {"key": "animals", "label": "Животных"}], f"Осеменения за {year} год", \
-        [] if p.year else [f"«Текущий год» — год последней даты данных ({year})."]
+def b_insemination_count(p: PeriodParam, ctx: Ctx):
+    notes = []
+    if not p.year and not p.days:
+        p = PeriodParam(year=ctx.as_of.year)
+        notes.append(f"«Текущий год» — год последней даты данных ({ctx.as_of.year}).")
+    where, label, n2 = _period(p, ctx, Insemination.event_date)
+    q = select(func.count(Insemination.id).label("count"), func.count(func.distinct(Insemination.animal_id)).label("animals")).where(*where)
+    return q, [{"key": "count", "label": "Осеменений"}, {"key": "animals", "label": "Животных"}], f"Осеменения {label}", notes + n2
+
+
+def b_recent_inseminations(p: PeriodParam, ctx: Ctx):
+    where, label, notes = _period(p, ctx, Insemination.event_date)
+    us = select(UltrasoundResult.insemination_id, func.max(UltrasoundResult.result).label("result")).group_by(UltrasoundResult.insemination_id).subquery()
+    result = case((us.c.result == "pregnant", "Стельная"), (us.c.result == "open", "Яловая"), (us.c.result == "doubtful", "Сомнительно"),
+                  else_="нет результата")
+    q = select(*_animal_cols(), Insemination.event_date.label("date"), func.coalesce(Bull.name, Bull.code, Insemination.bull_raw).label("bull"),
+               Insemination.technician.label("technician"), result.label("us")) \
+        .join(Insemination, Insemination.animal_id == Animal.id).outerjoin(Bull, Bull.id == Insemination.bull_id) \
+        .outerjoin(us, us.c.insemination_id == Insemination.id).where(*where).order_by(Insemination.event_date.desc())
+    return q, A_COLS + [{"key": "date", "label": "Дата осеменения", "type": "date"}, {"key": "bull", "label": "Бык"},
+                        {"key": "technician", "label": "Осеменатор"}, {"key": "us", "label": "УЗИ"}], f"Осеменения {label}", \
+        notes + ["Только осеменения, сопоставленные с животным реестра."]
+
+
+def b_calving_count(p: PeriodParam, ctx: Ctx):
+    where, label, notes = _period(p, ctx, Calving.event_date)
+    q = select(func.count(Calving.id).label("count"), func.count(func.distinct(Calving.animal_id)).label("animals")).where(*where)
+    return q, [{"key": "count", "label": "Отёлов"}, {"key": "animals", "label": "Коров"}], f"Отёлы {label}", \
+        notes + ["Двойня считается одним отёлом. Учтены и отёлы, не сопоставленные с животным (на проверке)."]
+
+
+def b_recent_movements(p: PeriodParam, ctx: Ctx):
+    where, label, notes = _period(p, ctx, GroupMovement.event_date)
+    fg, tg = aliased(TechGroup), aliased(TechGroup)
+    q = select(*_animal_cols(), GroupMovement.event_date.label("date"), func.coalesce(fg.name, GroupMovement.from_group_raw).label("from_group"),
+               func.coalesce(tg.name, GroupMovement.to_group_raw).label("to_group"), GroupMovement.reason.label("reason")) \
+        .join(GroupMovement, GroupMovement.animal_id == Animal.id).outerjoin(fg, fg.id == GroupMovement.from_group_id) \
+        .outerjoin(tg, tg.id == GroupMovement.to_group_id).where(*where).order_by(GroupMovement.event_date.desc())
+    return q, A_COLS + [{"key": "date", "label": "Дата", "type": "date"}, {"key": "from_group", "label": "Из группы"},
+                        {"key": "to_group", "label": "В группу"}, {"key": "reason", "label": "Причина"}], f"Перемещения {label}", notes
+
+
+def b_reused_inventory(p: NoParam, ctx: Ctx):
+    # an inventory number "reused" = carried by more than one animal (current number or any historical assignment)
+    from app.models import AnimalIdentifier
+
+    assign = select(AnimalIdentifier.value.label("inv"), AnimalIdentifier.animal_id.label("aid")).where(AnimalIdentifier.id_type == "inventory") \
+        .union(select(Animal.inventory_number, Animal.id).where(Animal.inventory_number.is_not(None))).subquery()
+    reused = select(assign.c.inv, func.count(func.distinct(assign.c.aid)).label("n")).group_by(assign.c.inv) \
+        .having(func.count(func.distinct(assign.c.aid)) > 1).subquery()
+    label = case((Animal.status == "active", "В стаде"), (Animal.status == "sold", "Продана"), (Animal.status == "culled", "Выбракована"),
+                 (Animal.status == "dead", "Погибла"), else_="Выбыла")
+    q = select(reused.c.inv.label("shared_inventory"), reused.c.n.label("holders"), *_animal_cols(), Animal.birth_date.label("birth_date"),
+               Animal.departure_date.label("departure_date"), label.label("status")) \
+        .join(assign, assign.c.inv == reused.c.inv).join(Animal, Animal.id == assign.c.aid) \
+        .order_by(reused.c.n.desc(), reused.c.inv, Animal.birth_date)
+    return q, [{"key": "shared_inventory", "label": "Инв. №"}, {"key": "holders", "label": "Животных с номером"}, {"key": "inzh", "label": "ИНЖ"},
+               {"key": "name", "label": "Кличка"}, {"key": "birth_date", "label": "Рождение", "type": "date"},
+               {"key": "departure_date", "label": "Выбытие", "type": "date"}, {"key": "status", "label": "Статус"}], \
+        "Повторно использованные инвентарные номера", \
+        ["Номер считается повторным, если в разные периоды (или одновременно) его носили разные животные реестра.",
+         "События по таким номерам связываются по дате и жизненному циклу; неоднозначные — на ручной проверке."]
 
 
 def b_conception_rate(p: YearParam, ctx: Ctx):
@@ -241,7 +315,7 @@ def b_missing_pedigree(p: NoParam, ctx: Ctx):
 
 
 def b_active_restrictions(p: NoParam, ctx: Ctx):
-    today = date.today()
+    today = farm_today()
     q = select(*_animal_cols(), MilkRestriction.medication.label("medication"), MilkRestriction.start_date.label("start"),
                MilkRestriction.end_date.label("end"), MilkRestriction.created_by_name.label("vet")) \
         .join(MilkRestriction, MilkRestriction.animal_id == Animal.id) \
@@ -252,12 +326,12 @@ def b_active_restrictions(p: NoParam, ctx: Ctx):
         "Действующие ограничения на молоко", ["Ограничения вносятся ветврачом вручную на основании инструкции к препарату."]
 
 
-def b_recent_calvings(p: DaysParam, ctx: Ctx):
+def b_recent_calvings(p: PeriodParam, ctx: Ctx):
+    where, label, notes = _period(p, ctx, Calving.event_date)
     q = select(*_animal_cols(), Calving.event_date.label("date"), Calving.lactation_number.label("lactation"), Calving.calf_count.label("calves")) \
-        .join(Calving, Calving.animal_id == Animal.id).where(Calving.event_date > ctx.as_of - timedelta(days=p.days), Calving.event_date <= ctx.as_of) \
-        .order_by(Calving.event_date.desc())
+        .join(Calving, Calving.animal_id == Animal.id).where(*where).order_by(Calving.event_date.desc())
     return q, A_COLS + [{"key": "date", "label": "Дата отёла", "type": "date"}, {"key": "lactation", "label": "Лактация"}, {"key": "calves", "label": "Телят"}], \
-        f"Отёлы за {p.days} дн.", [f"Период отсчитан от последней даты данных ({ctx.as_of:%d.%m.%Y})."]
+        f"Отёлы {label}", notes
 
 
 def b_departures(p: DepartureParam, ctx: Ctx):
@@ -334,15 +408,23 @@ CATALOG: dict[str, Intent] = {i.name: i for i in [
            ["Покажи животных, которые были перемещены в госпиталь за последний месяц."], ["group_movements", "animals"]),
     Intent("high_scc", "Коровы с высоким СОМК в последних измерениях", SccParam, P.MILK_READ, b_high_scc,
            ["Какие коровы имеют высокий уровень соматических клеток в последних измерениях?"], ["milk_measurements", "animals"]),
-    Intent("insemination_count", "Количество осеменений за год", YearParam, P.REPRO_READ, b_insemination_count,
+    Intent("insemination_count", "Количество осеменений за год или последние N дней", PeriodParam, P.REPRO_READ, b_insemination_count,
            ["Сколько осеменений было зарегистрировано в текущем году?"], ["inseminations"]),
+    Intent("recent_inseminations", "Список осеменённых животных за период", PeriodParam, P.REPRO_READ, b_recent_inseminations,
+           ["Какие коровы были осеменены за последний месяц?"], ["inseminations", "ultrasound_results", "bulls", "animals"]),
+    Intent("calving_count", "Количество отёлов за год или последние N дней", PeriodParam, P.CALVING_READ, b_calving_count,
+           ["Сколько отёлов зарегистрировано в 2025 году?"], ["calvings"]),
+    Intent("recent_movements", "Перемещения между группами за период", PeriodParam, P.MOVEMENTS_READ, b_recent_movements,
+           ["Какие животные недавно перемещались?"], ["group_movements", "technological_groups", "animals"]),
+    Intent("reused_inventory", "Животные с повторно использованными инвентарными номерами", NoParam, P.ANIMALS_READ, b_reused_inventory,
+           ["Покажи животных с повторными инвентарными номерами."], ["animals", "animal_identifiers"]),
     Intent("conception_rate", "Оплодотворяемость за год", YearParam, P.REPRO_READ, b_conception_rate, ["Какая оплодотворяемость в 2025 году?"],
            ["inseminations", "ultrasound_results"]),
     Intent("missing_pedigree", "Животные без установленной родословной", NoParam, P.ANIMALS_READ, b_missing_pedigree,
            ["Покажи животных с отсутствующей родословной."], ["animals"]),
     Intent("active_restrictions", "Действующие ограничения на молоко", NoParam, P.RESTRICTIONS_READ, b_active_restrictions,
            ["У каких коров есть ограничение на молоко?"], ["milk_restrictions", "animals"]),
-    Intent("recent_calvings", "Отёлы за последние N дней", DaysParam, P.CALVING_READ, b_recent_calvings, ["Какие отёлы были за последнюю неделю?"],
+    Intent("recent_calvings", "Список отёлов за год или последние N дней", PeriodParam, P.CALVING_READ, b_recent_calvings, ["Какие отёлы были за последнюю неделю?"],
            ["calvings", "animals"]),
     Intent("departures", "Выбытие животных (продажа, выбраковка, падёж)", DepartureParam, P.DEPARTURES_READ, b_departures,
            ["Сколько коров выбраковано в 2025 году?"], ["animal_departures", "animals"]),

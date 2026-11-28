@@ -26,26 +26,22 @@ import { StatusPill } from "../ui/Badges";
 import { Brand } from "./Brand";
 import { NAV } from "./nav";
 
+type Theme = "light" | "dark" | "system";
+
 function useTheme() {
-  const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
+  const [theme, setTheme] = useState<Theme>("dark");
   useEffect(() => {
     try {
-      const t = (localStorage.getItem("boviid-theme") as "light" | "dark" | null) || "system";
-      setTheme(t);
+      setTheme(((localStorage.getItem("boviid-theme") as Theme | null) || "dark") as Theme);
     } catch {
       /* storage unavailable */
     }
   }, []);
-  const apply = (t: "light" | "dark" | "system") => {
+  const apply = (t: Theme) => {
     setTheme(t);
+    document.documentElement.setAttribute("data-theme", t);
     try {
-      if (t === "system") {
-        localStorage.removeItem("boviid-theme");
-        document.documentElement.removeAttribute("data-theme");
-      } else {
-        localStorage.setItem("boviid-theme", t);
-        document.documentElement.setAttribute("data-theme", t);
-      }
+      localStorage.setItem("boviid-theme", t);
     } catch {
       /* ignore */
     }
@@ -58,7 +54,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   const { can } = useAuth();
   return (
     <nav className="flex h-full flex-col" aria-label="Основная навигация">
-      <div className={cx("flex h-14 items-center", collapsed ? "justify-center" : "justify-between px-4")}>
+      <div className={cx("flex h-16 items-center", collapsed ? "justify-center" : "justify-between px-5")}>
         <Link href="/dashboard" onClick={onNavigate}>
           <Brand collapsed={collapsed} />
         </Link>
@@ -69,8 +65,8 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
           if (!items.length) return null;
           return (
             <div key={g.label} className="mt-4 first:mt-2">
-              {!collapsed && <div className="eyebrow mb-1.5 px-2.5">{g.label}</div>}
-              <ul className="space-y-0.5">
+              {!collapsed && <div className="mb-1 px-3 text-[11.5px] font-medium text-ink-3">{g.label}</div>}
+              <ul className="space-y-px">
                 {items.map((i) => {
                   const active = path === i.href || path.startsWith(i.href + "/");
                   return (
@@ -81,12 +77,12 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
                         title={collapsed ? i.label : undefined}
                         aria-current={active ? "page" : undefined}
                         className={cx(
-                          "group flex h-9 items-center gap-2.5 rounded-[12px] text-[13.5px] font-medium transition-all duration-150",
-                          collapsed ? "justify-center" : "px-2.5",
-                          active ? "bg-surface text-ink shadow-sm ring-1 ring-line" : "text-ink-2 hover:bg-hover hover:text-ink",
+                          "group flex h-[34px] items-center gap-2.5 rounded-xl text-[13.5px] transition-colors duration-150",
+                          collapsed ? "justify-center" : "px-3",
+                          active ? "bg-fill-strong font-medium text-ink" : "text-ink-2 hover:bg-fill hover:text-ink",
                         )}
                       >
-                        <i.icon size={17} strokeWidth={1.8} className={cx(active ? "text-accent" : "text-ink-3 group-hover:text-ink-2")} />
+                        <i.icon size={16} strokeWidth={1.8} className={cx("shrink-0", active ? "text-ink" : "text-ink-3 group-hover:text-ink-2")} />
                         {!collapsed && <span className="truncate">{i.label}</span>}
                       </Link>
                     </li>
@@ -98,7 +94,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
         })}
       </div>
       {onToggle && (
-        <div className="border-t border-line p-3">
+        <div className="border-t border-line-soft p-3">
           <button className={cx("btn btn-ghost btn-sm w-full", collapsed ? "btn-icon" : "justify-start")} onClick={onToggle} aria-label="Свернуть меню">
             {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
             {!collapsed && <span>Свернуть</span>}
@@ -143,9 +139,9 @@ function GlobalSearch({ open, setOpen }: { open: boolean; setOpen: (v: boolean) 
   };
   return (
     <div className="fixed inset-0 z-50 flex justify-center px-4 pt-[12vh]" role="dialog" aria-label="Поиск животного">
-      <div className="anim-fade absolute inset-0 bg-black/25 backdrop-blur-[2px]" onClick={() => setOpen(false)} />
-      <div className="anim-pop relative h-fit w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-lg">
-        <div className="flex items-center gap-3 border-b border-line px-4">
+      <div className="anim-fade absolute inset-0 bg-black/45 backdrop-blur-[3px]" onClick={() => setOpen(false)} />
+      <div className="popover anim-pop relative h-fit w-full max-w-xl overflow-hidden rounded-[var(--r-2xl)]">
+        <div className="flex items-center gap-3 border-b border-line-soft px-4">
           <Search size={16} className="text-ink-3" />
           <input
             ref={input}
@@ -170,7 +166,7 @@ function GlobalSearch({ open, setOpen }: { open: boolean; setOpen: (v: boolean) 
               key={a.id}
               onMouseEnter={() => setHi(i)}
               onClick={() => go(a)}
-              className={cx("flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left", i === hi && "bg-hover")}
+              className={cx("flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left", i === hi && "bg-fill")}
             >
               <div className="min-w-0">
                 <div className="text-[13.5px]">
@@ -206,7 +202,7 @@ function Popover({ button, children, align = "right" }: { button: (toggle: () =>
     <div className="relative" ref={ref}>
       {button(() => setOpen((o) => !o), open)}
       {open && (
-        <div className={cx("anim-pop absolute top-11 z-40 min-w-[260px] rounded-[var(--r-lg)] border border-line bg-surface p-1.5 shadow-lg", align === "right" ? "right-0" : "left-0")}>
+        <div className={cx("popover anim-pop absolute top-11 z-40 min-w-[260px] p-1.5", align === "right" ? "right-0" : "left-0")}>
           {children(() => setOpen(false))}
         </div>
       )}
@@ -231,7 +227,7 @@ function Notifications() {
       button={(t) => (
         <button className="btn btn-ghost btn-icon relative" onClick={t} aria-label="Уведомления">
           <Bell size={17} />
-          {items.length > 0 && <span className="absolute top-2 right-2 size-2 rounded-full bg-crit ring-2 ring-bg" />}
+          {items.length > 0 && <span className="absolute top-2 right-2 size-2 rounded-full bg-crit ring-2 ring-surface" />}
         </button>
       )}
     >
@@ -240,7 +236,7 @@ function Notifications() {
           <div className="px-2.5 pt-1.5 pb-2 text-[12.5px] font-semibold">Требует внимания</div>
           {items.length === 0 && <div className="px-2.5 pb-3 text-[13px] text-ink-3">Новых сигналов нет</div>}
           {items.map((i) => (
-            <Link key={i.title} href={i.href} onClick={close} className="flex gap-3 rounded-[10px] px-2.5 py-2 hover:bg-hover">
+            <Link key={i.title} href={i.href} onClick={close} className="flex gap-3 rounded-[10px] px-2.5 py-2 hover:bg-fill">
               <span className={cx("mt-1.5 size-2 shrink-0 rounded-full", i.tone)} />
               <span>
                 <span className="block text-[13px] font-medium">{i.title}</span>
@@ -271,7 +267,7 @@ function QuickActions() {
   return (
     <Popover
       button={(t) => (
-        <button className="btn btn-primary btn-sm hidden sm:inline-flex" onClick={t}>
+        <button className="btn btn-secondary btn-sm hidden sm:inline-flex" onClick={t}>
           <Plus size={15} /> Событие
         </button>
       )}
@@ -286,7 +282,7 @@ function QuickActions() {
                 close();
                 router.push(a.href);
               }}
-              className="block w-full rounded-[10px] px-2.5 py-2 text-left text-[13.5px] hover:bg-hover"
+              className="block w-full rounded-[10px] px-2.5 py-2 text-left text-[13.5px] hover:bg-fill"
             >
               {a.label}
             </button>
@@ -310,8 +306,8 @@ function UserMenu() {
   return (
     <Popover
       button={(t) => (
-        <button onClick={t} className="flex items-center gap-2.5 rounded-xl py-1 pr-2 pl-1 hover:bg-hover" aria-label="Профиль">
-          <span className="flex size-8 items-center justify-center rounded-full bg-accent-soft text-[12px] font-semibold text-accent-soft-ink">{initials}</span>
+        <button onClick={t} className="flex items-center gap-2.5 rounded-full py-1 pr-2.5 pl-1 hover:bg-fill" aria-label="Профиль">
+          <span className="flex size-8 items-center justify-center rounded-full bg-fill-strong text-[12px] font-semibold text-ink">{initials}</span>
           <span className="hidden text-left leading-tight md:block">
             <span className="block text-[13px] font-medium">{user.full_name}</span>
             <span className="block text-[11.5px] text-ink-3">{user.role_labels.join(", ")}</span>
@@ -326,9 +322,9 @@ function UserMenu() {
             <div className="text-[12px] text-ink-3">
               {user.position} · {user.username}
             </div>
-            <div className="mt-2 inline-flex rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-accent-soft-ink">{user.role_labels.join(", ")}</div>
+            <div className="mt-2 inline-flex rounded-full bg-fill-strong px-2 py-0.5 text-[11.5px] font-medium text-ink-2">{user.role_labels.join(", ")}</div>
           </div>
-          <div className="my-1 h-px bg-line" />
+          <div className="my-1 h-px bg-line-soft" />
           <div className="flex items-center justify-between px-2.5 py-1.5 text-[13px]">
             <span className="text-ink-2">Тема</span>
             <div className="seg">
@@ -339,7 +335,7 @@ function UserMenu() {
               ))}
             </div>
           </div>
-          <Link href="/settings" onClick={close} className="block rounded-[10px] px-2.5 py-2 text-[13.5px] hover:bg-hover">
+          <Link href="/settings" onClick={close} className="block rounded-[10px] px-2.5 py-2 text-[13.5px] hover:bg-fill">
             Профиль и настройки
           </Link>
           <button
@@ -359,10 +355,14 @@ function UserMenu() {
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [search, setSearch] = useState(false);
-  const sys = useApi<{ data_as_of: string; last_import: { is_demo: boolean } | null }>("/api/settings/system");
+  const sys = useApi<{ data_as_of: string; is_demo?: boolean; last_import: { is_demo: boolean } | null }>("/api/settings/system");
+  const isDemo = sys.data ? (sys.data.is_demo ?? !!sys.data.last_import?.is_demo) : false;
+  const [mac, setMac] = useState(false);
+  useEffect(() => setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)), []);
   useEffect(() => {
     try {
       setCollapsed(localStorage.getItem("boviid-sidebar") === "1");
@@ -392,16 +392,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
       return !c;
     });
   };
-  const today = new Date().toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "long" });
   return (
     <div className="min-h-screen">
-      <aside className={cx("fixed inset-y-0 left-0 z-30 hidden border-r border-line bg-bg transition-[width] duration-200 lg:block", collapsed ? "w-[68px]" : "w-[248px]")}>
+      <aside className={cx("material fixed inset-y-0 left-0 z-30 hidden border-r border-line-soft transition-[width] duration-200 lg:block", collapsed ? "w-[68px]" : "w-[248px]")}>
         <Sidebar collapsed={collapsed} onToggle={toggle} />
       </aside>
       {drawer && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="anim-fade absolute inset-0 bg-black/30" onClick={() => setDrawer(false)} />
-          <aside className="anim-pop absolute inset-y-0 left-0 w-[280px] border-r border-line bg-bg shadow-lg">
+          <div className="anim-fade absolute inset-0 bg-black/45" onClick={() => setDrawer(false)} />
+          <aside className="anim-pop absolute inset-y-0 left-0 w-[280px] border-r border-line-soft bg-surface shadow-lg">
             <button className="btn btn-ghost btn-icon absolute top-2.5 right-2" onClick={() => setDrawer(false)} aria-label="Закрыть меню">
               <X size={17} />
             </button>
@@ -410,37 +409,42 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       )}
       <div className={cx("transition-[padding] duration-200", collapsed ? "lg:pl-[68px]" : "lg:pl-[248px]")}>
-        <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur-md">
-          <div className="flex h-14 items-center gap-2 px-4 sm:px-6">
+        <header className="material sticky top-0 z-20 border-b border-line-soft">
+          <div className="flex h-14 items-center gap-2 px-4 sm:px-6 lg:px-8">
             <button className="btn btn-ghost btn-icon lg:hidden" onClick={() => setDrawer(true)} aria-label="Меню">
               <Menu size={18} />
             </button>
             <button
               onClick={() => setSearch(true)}
-              className="flex h-9 w-full max-w-[420px] items-center gap-2.5 rounded-[var(--r-md)] border border-line bg-surface px-3 text-[13.5px] text-ink-3 shadow-sm transition-colors hover:border-line-strong"
+              aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
+              className="flex h-9 w-full max-w-[400px] items-center gap-2.5 rounded-xl bg-fill px-3 text-[13.5px] text-ink-3 transition-colors hover:bg-fill-strong"
             >
               <Search size={15} />
-              <span className="flex-1 truncate text-left">Поиск животного…</span>
-              <span className="kbd hidden sm:inline">⌘K</span>
+              <span className="flex-1 truncate text-left">Поиск животного: инв. №, ИНЖ, кличка</span>
+              <span className="kbd hidden sm:inline">{mac ? "⌘K" : "Ctrl K"}</span>
             </button>
             <div className="ml-auto flex items-center gap-1.5">
-              <span className="mr-2 hidden text-[12.5px] text-ink-3 xl:inline">{today}</span>
+              {isDemo && (
+                <span
+                  className="pill hidden border border-warn/20 bg-warn-soft text-warn md:inline-flex"
+                  title={`Демонстрационный режим: синтетические данные, повторяющие структуру кейса. Данные на ${sys.data ? new Date(sys.data.data_as_of).toLocaleDateString("ru-RU") : "—"}. Реальная книга загружается в разделе «Импорт Excel».`}
+                >
+                  Демо-данные
+                </span>
+              )}
               <QuickActions />
               <Notifications />
               <UserMenu />
             </div>
           </div>
-          {sys.data?.last_import?.is_demo && (
-            <div className="border-t border-warn/20 bg-warn-soft px-4 py-1.5 text-center text-[12px] text-warn sm:px-6">
-              Демонстрационный режим: загружены синтетические данные, повторяющие структуру кейса. Данные актуальны на{" "}
-              {new Date(sys.data.data_as_of).toLocaleDateString("ru-RU")}. Реальную книгу можно загрузить в разделе «Импорт Excel».
-            </div>
+          {isDemo && (
+            <div className="border-t border-line-soft px-4 py-1 text-center text-[11.5px] text-warn md:hidden">Демо-данные · синтетический набор</div>
           )}
         </header>
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 pb-24 sm:px-6 lg:pb-10">{children}</main>
+        <main className="mx-auto w-full max-w-[1480px] px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">{children}</main>
       </div>
       {/* mobile bottom navigation for the most frequent tasks */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-line bg-surface/95 backdrop-blur-md lg:hidden" aria-label="Быстрая навигация">
+      <nav className="material fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-line-soft pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label="Быстрая навигация">
         {[
           { href: "/dashboard", label: "Главная", icon: LayoutDashboard },
           { href: "/animals", label: "Реестр", icon: TableProperties },
@@ -449,12 +453,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           { href: "#menu", label: "Меню", icon: Menu },
         ].map((i) =>
           i.href.startsWith("#") ? (
-            <button key={i.href} onClick={() => (i.href === "#search" ? setSearch(true) : setDrawer(true))} className="flex flex-1 flex-col items-center justify-center gap-1 text-[11px] text-ink-2">
+            <button key={i.href} onClick={() => (i.href === "#search" ? setSearch(true) : setDrawer(true))} className="flex flex-1 flex-col items-center justify-center gap-1 text-[11px] text-ink-3">
               <i.icon size={19} />
               {i.label}
             </button>
           ) : (
-            <Link key={i.href} href={i.href} className="flex flex-1 flex-col items-center justify-center gap-1 text-[11px] text-ink-2">
+            <Link key={i.href} href={i.href} aria-current={path === i.href ? "page" : undefined} className={cx("flex flex-1 flex-col items-center justify-center gap-1 text-[11px]", path === i.href || path.startsWith(i.href + "/") ? "text-ink" : "text-ink-3")}>
               <i.icon size={19} />
               {i.label}
             </Link>

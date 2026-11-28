@@ -1,5 +1,5 @@
-# BoviID — запуск одной командой:  docker compose up --build
-# Интерфейс: http://localhost:3000 · Swagger: http://localhost:8000/api/docs
+# LactoCore — запуск одной командой:  docker compose up --build
+# Интерфейс: http://localhost:3000 · Swagger: http://localhost:8000/api/docs (только с этого компьютера)
 services:
   db:
     image: postgres:16-alpine
@@ -14,30 +14,40 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    restart: unless-stopped
 
   backend:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://boviid:${POSTGRES_PASSWORD:-boviid}@db:5432/boviid
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-in-env-file-0123456789}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TZ: ${FARM_TIMEZONE:-Asia/Almaty}
+      FARM_TIMEZONE: ${FARM_TIMEZONE:-Asia/Almaty}
       CORS_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:3000}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       FARM_NAME: ${FARM_NAME:-Молочная ферма, Северо-Казахстанская область}
       SEED_DEMO: ${SEED_DEMO:-true}
+      # Демо-учётные записи с опубликованным паролем (по умолчанию выключены при ENVIRONMENT=production)
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-}
+      SEED_REPLACE_DEMO: ${SEED_REPLACE_DEMO:-false}
       # Реальная книга: положите файл в ./data и укажите /app/data/input/<имя>.xlsx
       SEED_IMPORT_PATH: ${SEED_IMPORT_PATH:-}
       AI_PROVIDER: ${AI_PROVIDER:-none}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_DATABASE_URL: ${AI_DATABASE_URL:-}
     volumes:
       - ./data:/app/data/input:ro
       - imports:/app/data/imports
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
 
   frontend:
     build:
@@ -47,7 +57,9 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:

@@ -101,6 +101,7 @@ export type Calving = {
 
 export type Milk = {
   id: number;
+  under_restriction?: boolean;
   animal_id: number | null;
   date: string | null;
   milk_kg: number | null;

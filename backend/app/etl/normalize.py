@@ -31,7 +31,7 @@ def is_blank(v: Any) -> bool:
 
         if v is pd.NaT or v is pd.NA:
             return True
-    except Exception:  # pragma: no cover
+    except Exception:  # noqa: S110  # pragma: no cover - pandas is always installed
         pass
     return False
 
@@ -203,24 +203,26 @@ GROUPS: list[tuple[str, str, str, int, list[str]]] = [
     # code, name, category, sort, folded patterns (regex on folded text)
     ("RAZ", "Раздой", "lactating", 10, [r"^раздо"]),
     ("NOV", "Новотельные", "lactating", 20, [r"^новотел"]),
-    ("D1", "Дойное 1", "lactating", 30, [r"^до[ий]н\w*( гр)? ?1$"]),
-    ("D2", "Дойное 2", "lactating", 40, [r"^до[ий]н\w*( гр)? ?2$"]),
+    ("D1", "Дойное 1", "lactating", 30, [r"^до[ий]н\w*( гр)?( номер)? ?1$", r"^1 до[ий]н"]),
+    ("D2", "Дойное 2", "lactating", 40, [r"^до[ий]н\w*( гр)?( номер)? ?2$", r"^2 до[ий]н"]),
     ("DRY", "Сухостой", "dry", 50, [r"^сухост"]),
     ("HOSP", "Госпиталь", "hospital", 60, [r"^госпит", r"^больн", r"^лечеб"]),
     ("PROF", "Профилакторий", "young", 70, [r"^профилакт"]),
     ("C03", "Телята до 3 мес.", "young", 80, [r"^телят\w* (до )?(0 )?3", r"^телят\w* 0 3", r"^телята$"]),
     ("H36", "Тёлки 3–6 мес.", "heifer", 90, [r"^тел[её]?\w* 3 6", r"^телк\w* 3 6"]),
     ("H612", "Тёлки 6–12 мес.", "heifer", 100, [r"^телк\w* 6 12", r"^тел\w* 6 12"]),
-    ("HBR", "Тёлки случного возраста", "heifer", 110, [r"случн", r"^телк\w* 12"]),
-    ("NET", "Нетели", "heifer", 120, [r"^нетел"]),
+    ("HBR", "Тёлки старшего возраста", "heifer", 110, [r"случн", r"старш", r"^телк\w* 12", r"^телк\w* (от |старше )?1 ?(г|год)"]),
+    ("NET", "Нетели", "heifer", 120, [r"^нети?ел"]),
 ]
 
+# Regexes over folded text. Short tokens are anchored to word starts so that, e.g.,
+# «палата» is not read as «пала» (dead).
 STATUSES = {
-    "active": ["в стаде", "активн", "дойн", "есть", "на ферме", "в наличии"],
-    "sold": ["продан", "реализ"],
-    "culled": ["выбрак", "брак", "сдан на мясо", "убой"],
-    "dead": ["погиб", "пала", "пал", "падеж", "падёж", "сдох"],
-    "departed": ["выбыл", "выбыт"],
+    "active": [r"\bв стаде", r"\bактивн", r"\bдойн", r"\bна ферме", r"\bв наличии", r"^есть$"],
+    "sold": [r"\bпрода", r"\bреализ"],
+    "culled": [r"брак", r"\bсдан\w* на мясо", r"\bна мясо", r"\bубой"],
+    "dead": [r"\bпогиб", r"\bпала\b", r"\bпал\b", r"\bпадеж", r"\bсдох"],
+    "departed": [r"\bвыбыл", r"\bвыбыт"],
 }
 STATUS_LABELS = {"active": "В стаде", "departed": "Выбыла", "sold": "Продана", "culled": "Выбракована", "dead": "Погибла"}
 
@@ -268,7 +270,7 @@ def normalize_status(v: Any) -> str | None:
     f = fold(s)
     # order matters: specific outcomes before the generic "выбыла"
     for key in ("sold", "culled", "dead", "departed", "active"):
-        if any(f.startswith(fold(a)) or fold(a) in f for a in STATUSES[key]):
+        if any(re.search(p, f) for p in STATUSES[key]):
             return key
     return None
 
@@ -289,6 +291,8 @@ def normalize_sex(v: Any) -> str | None:
     if not s:
         return None
     f = fold(s)
+    if f.startswith("телен") or f.startswith("телят"):  # «телёнок» says nothing about sex
+        return None
     if f in {"ж", "жен", "f", "female", "самка", "корова", "телка", "телочка", "т", "нетель"} or f.startswith("жен") or f.startswith("тел"):
         return "F"
     if f in {"м", "муж", "m", "male", "самец", "бык", "бычок", "б"} or f.startswith("муж") or f.startswith("быч"):

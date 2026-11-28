@@ -1,0 +1,19 @@
+line-length = 160
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "S110", "RUF"]
+ignore = [
+  "B008",    # FastAPI dependency injection: Depends()/Query() in defaults is the documented idiom
+  "RUF001", "RUF002", "RUF003",  # Cyrillic text is intentional
+  "E501",
+  # Reviewed and accepted (style only, or deliberate broad catches at I/O boundaries that log and degrade gracefully):
+  "RUF005", "B905", "RUF007", "RUF059", "B007", "RUF012", "RUF046", "E741", "BLE001",
+  "RUF022",  # __all__ grouped by module on purpose
+  "RUF100",  # keep noqa markers for linters with pep8-naming enabled
+  "B023",    # screening.hit() closes over the current iteration's list and is only called within it
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S", "B"]

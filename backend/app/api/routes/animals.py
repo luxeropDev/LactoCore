@@ -12,16 +12,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import farm_today
 from app.core.config import get_settings
 from app.core.deps import CurrentUser, client_ip, get_current_user, require
 from app.core.permissions import P
 from app.db.session import get_db
 from app.etl.normalize import STATUS_LABELS, normalize_inzh
-from app.models import Animal, AnimalIdentifier, Anomaly, Breed, ImportJob, MilkRestriction, TechGroup
+from app.models import (
+    Animal,
+    AnimalIdentifier,
+    Anomaly,
+    Breed,
+    MilkRestriction,
+    TechGroup,
+)
 from app.pdf.passport import build_passport_pdf, qr_png, verify_url
 from app.services import passport as PS
 from app.services import serializers as S
 from app.services.audit import audit
+from app.services.dataset import dataset_state
 
 router = APIRouter(prefix="/api/animals", tags=["animals"])
 SEV_RANK = case((Anomaly.severity == "critical", 4), (Anomaly.severity == "high", 3), (Anomaly.severity == "medium", 2), else_=1)
@@ -39,7 +48,7 @@ def _registry_query(q: str | None, group_id: int | None, status: str | None, bre
                     alerts: bool | None, needs_review: bool | None, restricted: bool | None) -> tuple[Select, object, object]:
     alert_sq = select(Anomaly.animal_id, func.count().label("n"), func.max(SEV_RANK).label("sev")) \
         .where(Anomaly.status == "open", Anomaly.animal_id.is_not(None)).group_by(Anomaly.animal_id).subquery()
-    today = date.today()
+    today = farm_today()
     restr_sq = select(MilkRestriction.animal_id).where(MilkRestriction.status == "active",
                                                        or_(MilkRestriction.end_date.is_(None), MilkRestriction.end_date >= today)).distinct().subquery()
     stmt = select(Animal, alert_sq.c.n, alert_sq.c.sev, restr_sq.c.animal_id.label("restricted")) \
@@ -174,7 +183,7 @@ class AnimalIn(BaseModel):
 
 @router.post("", status_code=201, summary="Зарегистрировать животное")
 def create_animal(body: AnimalIn, request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.ANIMALS_WRITE))):
-    if body.birth_date > date.today():
+    if body.birth_date > farm_today():
         raise HTTPException(422, "Дата рождения в будущем")
     inzh = normalize_inzh(body.inzh, get_settings().inzh_pattern)
     if body.inzh and inzh.status == "malformed":
@@ -186,6 +195,12 @@ def create_animal(body: AnimalIn, request: Request, db: Session = Depends(get_db
         raise HTTPException(409, f"Инв. № {inv} уже занят животным со статусом «В стаде»")
     if body.mother_id and not db.get(Animal, body.mother_id):
         raise HTTPException(422, "Мать не найдена")
+    if body.breed_id and not db.get(Breed, body.breed_id):
+        raise HTTPException(422, "Порода не найдена")
+    if body.group_id and not db.get(TechGroup, body.group_id):
+        raise HTTPException(422, "Группа не найдена")
+    if body.arrival_date and body.arrival_date < body.birth_date:
+        raise HTTPException(422, "Дата поступления раньше даты рождения")
     a = Animal(inventory_number=inv, inzh=inzh.value, inzh_raw=body.inzh, inzh_status=inzh.status if body.inzh else "missing", name=body.name,
                sex=body.sex, breed_id=body.breed_id, birth_date=body.birth_date, mother_id=body.mother_id, father_bull_id=body.father_bull_id,
                origin_type=body.origin_type, origin_country=body.origin_country, foreign_id=body.foreign_id, arrival_date=body.arrival_date,
@@ -223,7 +238,28 @@ def update_animal(animal_id: int, body: AnimalPatch, request: Request, db: Sessi
     changes: dict = {}
     data = body.model_dump(exclude_unset=True)
     reason = data.pop("reason", None)
-    today = date.today()
+    today = farm_today()
+    # validate references before touching anything (a bad id must be a 422, not a database error)
+    if data.get("birth_date") and data["birth_date"] > today:
+        raise HTTPException(422, "Дата рождения в будущем")
+    if data.get("mother_id") is not None:
+        if data["mother_id"] == a.id:
+            raise HTTPException(422, "Животное не может быть собственной матерью")
+        mother = db.get(Animal, data["mother_id"])
+        if not mother:
+            raise HTTPException(422, "Мать не найдена")
+        if mother.sex == "M":
+            raise HTTPException(422, "Указанное животное — самец и не может быть матерью")
+        born = data.get("birth_date") or a.birth_date
+        if born and mother.birth_date and mother.birth_date >= born:
+            raise HTTPException(422, "Мать родилась позже животного")
+    if data.get("breed_id") is not None and not db.get(Breed, data["breed_id"]):
+        raise HTTPException(422, "Порода не найдена")
+    if data.get("father_bull_id") is not None:
+        from app.models import Bull
+
+        if not db.get(Bull, data["father_bull_id"]):
+            raise HTTPException(422, "Бык не найден в справочнике")
     if "inzh" in data and data["inzh"] != a.inzh:
         res = normalize_inzh(data.pop("inzh"), get_settings().inzh_pattern)
         if res.status == "malformed" or not res.value:
@@ -319,7 +355,7 @@ def animal_movements(animal_id: int, db: Session = Depends(get_db), current: Cur
 
 
 @router.get("/{animal_id}/pedigree")
-def animal_pedigree(animal_id: int, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.ANIMALS_READ))):
+def animal_pedigree(animal_id: int, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.PEDIGREE_READ))):
     return PS.pedigree(db, get_animal(db, animal_id))
 
 
@@ -341,11 +377,10 @@ def animal_qr(animal_id: int, db: Session = Depends(get_db), _: CurrentUser = De
 def passport_payload(db: Session, a: Animal, current: CurrentUser) -> dict:
     data = PS.load(db, a.id)
     mother = db.get(Animal, a.mother_id) if a.mother_id else None
-    last_job = db.scalars(select(ImportJob).where(ImportJob.status == "completed").order_by(ImportJob.finished_at.desc()).limit(1)).first()
     events = data["vev"] + PS.group_vaccinations(db, a, data)
     return {
         "animal": S.animal_full(a), "mother": S.animal_brief(mother), "farm": get_settings().farm_name, "verify_url": verify_url(a.public_token),
-        "is_demo": bool(last_job and last_job.is_demo),
+        "is_demo": dataset_state(db)["has_demo"],
         "reproductive_state": PS.reproductive_state(a, data),
         "inseminations": [S.insemination(i) for i in data["ins"]] if current.has(P.REPRO_READ) else None,
         "calvings": [S.calving(c) for c in data["calv"]] if current.has(P.CALVING_READ) else None,
@@ -353,7 +388,7 @@ def passport_payload(db: Session, a: Animal, current: CurrentUser) -> dict:
         "vet_records": [S.vet_record(v) for v in data["vet"]] if current.has(P.VET_READ) else None,
         "vet_summary": f"Ветеринарных записей: {len(data['vet'])}. Подробности доступны ветврачу, зоотехнику и руководителю." if not current.has(P.VET_READ) else None,
         "vet_events": [S.vet_event(e) for e in sorted(events, key=lambda e: e.event_date or date.min)],
-        "restrictions": [S.restriction(r) for r in data["rst"] if r.status == "active" and (r.end_date is None or r.end_date >= date.today())],
+        "restrictions": [S.restriction(r) for r in data["rst"] if r.status == "active" and (r.end_date is None or r.end_date >= farm_today())],
         "movements": [S.movement(m) for m in data["mov"]],
         "departures": [S.departure(d) for d in data["dep"]],
     }

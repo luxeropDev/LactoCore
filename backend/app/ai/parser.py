@@ -8,7 +8,7 @@ GROUP_PATTERNS = [
     (r"раздо", "Раздой"), (r"новотел", "Новотельные"), (r"до[ий]н\w*\s*(гр\w*\.?\s*)?(№\s*)?1\b", "Дойное 1"),
     (r"до[ий]н\w*\s*(гр\w*\.?\s*)?(№\s*)?2\b", "Дойное 2"), (r"сухост", "Сухостой"), (r"госпитал|больничн", "Госпиталь"),
     (r"профилакт", "Профилакторий"), (r"телят", "Телята до 3 мес."), (r"3\s*[-–—]\s*6", "Тёлки 3–6 мес."),
-    (r"6\s*[-–—]\s*12", "Тёлки 6–12 мес."), (r"случн", "Тёлки случного возраста"), (r"нетел", "Нетели"),
+    (r"6\s*[-–—]\s*12", "Тёлки 6–12 мес."), (r"случн|старш\w* возраст", "Тёлки старшего возраста"), (r"нети?ел", "Нетели"),
 ]
 
 
@@ -66,8 +66,13 @@ def parse(question: str, as_of: date) -> tuple[str, dict] | None:
         return "high_scc", {"threshold": int(m.group(1))} if m and 50 <= int(m.group(1)) <= 5000 and not year else {}
     if re.search(r"оплодотвор|стельност\w* .*(процент|доля|коэфф)|результативност", t):
         return "conception_rate", {"year": year}
-    if re.search(r"осеменен|осеменили", t) and re.search(r"сколько|количеств|число|скольк", t):
-        return "insemination_count", {"year": year}
+    if re.search(r"повтор\w* (инв|номер)|одинаков\w* (инв|номер)|повторно использ\w* (инв|номер)|дубл\w* (инв|номер)|(инв\w*|номер\w*) .*повтор", t):
+        return "reused_inventory", {}
+    period = {"year": year} if year else {"days": days or (30 if re.search(r"недавн|последн|свеж", t) else None)}
+    if re.search(r"осеменен|осеменил|осеменен[аы]", t) and re.search(r"сколько|количеств|число|скольк", t):
+        return "insemination_count", {"year": year, "days": None if year else days}
+    if re.search(r"осемен", t) and re.search(r"как\w+|покаж|списк|кто|котор", t):
+        return "recent_inseminations", {**period, "days": period.get("days") or (None if year else 30)}
     if re.search(r"бык|производител", t) and re.search(r"использ|чаще|популяр|сколько", t):
         return "bull_usage", {"year": year}
     if re.search(r"осложн|тяжел\w* отел|трудн\w* отел|кесар", t):
@@ -79,7 +84,11 @@ def parse(question: str, as_of: date) -> tuple[str, dict] | None:
     if re.search(r"перемещ|переведен|перевед|перевод|поступил\w* в", t) and group:
         return "moved_to_group", {"group": group, "days": days or 30}
     if re.search(r"отел|отелил", t) and not re.search(r"осложн", t):
-        return "recent_calvings", {"days": days or 30}
+        if re.search(r"сколько|количеств|число", t):
+            return "calving_count", {"year": year, "days": None if year else days}
+        return "recent_calvings", {"year": year, "days": None if year else (days or 30)}
+    if re.search(r"перемещ|переведен|перевод|перевел", t) and not group:
+        return "recent_movements", {"year": year, "days": None if year else (days or 30)}
     if re.search(r"выбраков|брак", t):
         return "departures", {"type": "culled", "year": year}
     if re.search(r"продан|продаж|реализ", t):

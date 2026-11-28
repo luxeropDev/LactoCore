@@ -22,7 +22,7 @@ export default function VerifyPage({ params }: { params: Promise<{ token: string
       <div className="anim-fade-up w-full max-w-[420px]">
         <div className="mb-6 flex items-center justify-center gap-2.5">
           <BrandMark />
-          <span className="text-[15px] font-semibold">BoviID · проверка паспорта</span>
+          <span className="text-[15px] font-semibold">LactoCore · проверка паспорта</span>
         </div>
         <div className="card overflow-hidden">
           {failed ? (

@@ -173,7 +173,7 @@ export default function AssistantPage() {
               <Sparkles size={16} />
             </span>
             <div>
-              <div className="text-[14.5px] font-semibold">BoviID Insight</div>
+              <div className="text-[14.5px] font-semibold">LactoCore Insight</div>
               <div className="text-[12px] text-ink-3">Вопросы к базе учёта на русском языке · только чтение</div>
             </div>
           </div>

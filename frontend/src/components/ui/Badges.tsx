@@ -2,7 +2,7 @@ import { cx, SEVERITY_LABEL, STATUS_LABEL } from "@/lib/format";
 
 type Tone = "neutral" | "accent" | "ok" | "warn" | "crit" | "info";
 const TONES: Record<Tone, string> = {
-  neutral: "bg-sunken text-ink-2",
+  neutral: "bg-fill text-ink-2",
   accent: "bg-accent-soft text-accent-soft-ink",
   ok: "bg-ok-soft text-ok",
   warn: "bg-warn-soft text-warn",

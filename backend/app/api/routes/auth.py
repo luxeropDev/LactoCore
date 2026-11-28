@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.deps import CurrentUser, client_ip, get_current_user
 from app.core.permissions import ROLE_LABELS, Role, permissions_for
-from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    verify_password,
+)
 from app.db.session import get_db
 from app.models import User
 from app.services.audit import audit
@@ -88,6 +93,12 @@ def logout(response: Response, request: Request, current: CurrentUser = Depends(
     db.commit()
     response.delete_cookie(REFRESH_COOKIE, path="/api/auth")
     return {"ok": True}
+
+
+@router.get("/config", summary="Публичные параметры входа (включены ли демо-учётные записи)")
+def auth_config():
+    s = get_settings()
+    return {"demo_users": s.demo_users_enabled, "app": "LactoCore"}
 
 
 @router.get("/me", summary="Текущий пользователь и его права")

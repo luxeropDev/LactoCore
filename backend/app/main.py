@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,15 +10,59 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import anomalies, animals, auth, events, herd, imports, misc
+from app.api.routes import (
+    animals,
+    anomalies,
+    auth,
+    events,
+    herd,
+    identity,
+    imports,
+    misc,
+)
 from app.core.config import get_settings
 from app.db.session import engine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
+_problems = settings.validate_runtime()
+if _problems:
+    raise RuntimeError("Небезопасная конфигурация для production: " + "; ".join(_problems))
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    recover_interrupted_imports()
+    yield
+
+
+def recover_interrupted_imports() -> None:
+    """Imports run in a thread of this process; after a restart none can still be running.
+
+    A job left in ``running``/``queued`` (crash, redeploy) would otherwise block every later
+    import. Its transaction was never committed, so no partial data exists — mark it failed.
+    """
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from app.db.session import SessionLocal
+    from app.models import ImportJob
+
+    try:
+        with SessionLocal() as db:
+            n = db.execute(update(ImportJob).where(ImportJob.status.in_(["running", "queued"]))
+                           .values(status="failed", stage="Прервано", finished_at=datetime.now(UTC),
+                                   error="Импорт прерван перезапуском сервера. Данные не записаны; запустите импорт повторно.")).rowcount
+            db.commit()
+            if n:
+                logging.getLogger("boviid").warning("marked %s interrupted import job(s) as failed", n)
+    except Exception:  # database not migrated yet etc. — never block startup
+        logging.getLogger("boviid").exception("could not check interrupted imports")
+
 
 app = FastAPI(
-    title="BoviID API",
+    lifespan=lifespan,
+    title="LactoCore API",
     version="1.0.0",
     description="Цифровой паспорт КРС: реестр, история событий, импорт Excel, контроль качества данных, аналитика и безопасный ИИ-ассистент.",
     docs_url="/api/docs",
@@ -50,7 +95,7 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"status": 500, "message": "Внутренняя ошибка сервера"}, "detail": "Внутренняя ошибка сервера"}, status_code=500)
 
 
-for r in (auth.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, imports.router,
+for r in (auth.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, identity.router, imports.router,
           misc.reports, misc.ai, misc.audit_router, misc.settings_router, misc.public):
     app.include_router(r)
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { invalidate } from "@/hooks/useApi";
 import { api, setAccessToken, setUnauthorizedHandler } from "./api";
 import type { User } from "./types";
 
@@ -21,6 +22,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAccessToken(null);
+      invalidate("");
       setUser(null);
     });
     (async () => {
@@ -39,6 +41,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const d = await api<{ access_token: string; user: User }>("/api/auth/login", { body: { username, password } });
+    // never show another user's cached responses (data visibility depends on the role)
+    invalidate("");
     setAccessToken(d.access_token);
     setUser(d.user);
   }, []);
@@ -50,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* ignore */
     }
     setAccessToken(null);
+    invalidate("");
     setUser(null);
   }, []);
 

@@ -25,6 +25,13 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [demoUsers, setDemoUsers] = useState(false);
+  useEffect(() => {
+    fetch("/api/auth/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setDemoUsers(!!d?.demo_users))
+      .catch(() => setDemoUsers(false));
+  }, []);
 
   useEffect(() => {
     if (!loading && user) router.replace(next.startsWith("/") ? next : "/dashboard");
@@ -44,30 +51,29 @@ function LoginForm() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[1fr_minmax(480px,560px)]">
-      <section className="relative hidden overflow-hidden bg-[#0f1411] p-12 text-white lg:flex lg:flex-col">
-        <div className="absolute inset-0 opacity-[0.55]" style={{ background: "radial-gradient(1200px 600px at 10% 110%, #24523d 0%, transparent 60%), radial-gradient(800px 500px at 100% 0%, #1b2a22 0%, transparent 60%)" }} />
+      <section className="relative hidden overflow-hidden border-r border-line-soft bg-surface p-12 lg:flex lg:flex-col">
         <div className="relative flex items-center gap-3">
           <BrandMark size={34} />
-          <span className="text-[17px] font-semibold tracking-tight">BoviID</span>
+          <span className="text-[17px] font-semibold tracking-tight">LactoCore</span>
         </div>
         <div className="relative mt-auto max-w-[560px]">
           <h1 className="text-[44px] leading-[1.05] font-semibold tracking-[-0.035em]">
-            Вся история каждого животного —<span className="text-white/55"> в одном паспорте.</span>
+            Вся история каждого животного —<span className="text-ink-3"> в одном паспорте.</span>
           </h1>
-          <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-white/65">
+          <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-ink-2">
             Реестр, воспроизводство, отёлы, продуктивность и ветеринария, собранные из разрозненных таблиц в единую проверяемую хронологию.
           </p>
-          <div className="mt-10 grid grid-cols-3 gap-6 border-t border-white/10 pt-6 text-[13px] text-white/60">
+          <div className="mt-10 grid grid-cols-3 gap-6 border-t border-line pt-6 text-[13px] text-ink-3">
             <div>
-              <div className="text-[15px] font-semibold text-white">9 журналов</div>
+              <div className="text-[15px] font-semibold text-ink">9 журналов</div>
               объединены по ИНЖ и жизненному циклу
             </div>
             <div>
-              <div className="text-[15px] font-semibold text-white">Контроль данных</div>
+              <div className="text-[15px] font-semibold text-ink">Контроль данных</div>
               дубли, противоречия, пропуски
             </div>
             <div>
-              <div className="text-[15px] font-semibold text-white">Роли и аудит</div>
+              <div className="text-[15px] font-semibold text-ink">Роли и аудит</div>
               права проверяются на сервере
             </div>
           </div>
@@ -77,9 +83,9 @@ function LoginForm() {
         <div className="anim-fade-up w-full max-w-[400px]">
           <div className="mb-8 flex items-center gap-3 lg:hidden">
             <BrandMark size={32} />
-            <span className="text-[17px] font-semibold">BoviID</span>
+            <span className="text-[17px] font-semibold">LactoCore</span>
           </div>
-          <h2 className="text-[26px] font-semibold tracking-[-0.025em]">Вход в систему</h2>
+          <h2 className="page-title">Вход в систему</h2>
           <p className="mt-1.5 text-[14px] text-ink-2">Молочная ферма · Северо-Казахстанская область</p>
           <form
             className="mt-8 space-y-4"
@@ -101,6 +107,7 @@ function LoginForm() {
               {busy ? <Loader2 size={16} className="animate-spin" /> : <>Войти <ArrowRight size={16} /></>}
             </button>
           </form>
+          {demoUsers && (
           <div className="mt-9">
             <div className="eyebrow mb-2.5">Демо-доступ · пароль {DEMO_PASSWORD}</div>
             <div className="grid grid-cols-2 gap-2">
@@ -113,18 +120,19 @@ function LoginForm() {
                     setPassword(DEMO_PASSWORD);
                     submit(d.username, DEMO_PASSWORD);
                   }}
-                  className={cx("rounded-[14px] border border-line bg-surface p-3 text-left transition-all hover:border-line-strong hover:shadow-md")}
+                  className={cx("rounded-[var(--r-lg)] bg-fill p-3 text-left transition-colors hover:bg-fill-strong")}
                 >
                   <div className="text-[13px] font-semibold">{d.role}</div>
                   <div className="mt-0.5 text-[11.5px] leading-snug text-ink-3">{d.text}</div>
                 </button>
               ))}
             </div>
-            <p className="mt-4 flex items-start gap-2 text-[12px] text-ink-3">
-              <ShieldCheck size={14} className="mt-0.5 shrink-0" />
-              Сессия хранится в защищённой httpOnly-cookie; токен доступа — только в памяти вкладки.
-            </p>
           </div>
+          )}
+          <p className="mt-6 flex items-start gap-2 text-[12px] text-ink-3">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+            Сессия хранится в защищённой httpOnly-cookie; токен доступа — только в памяти вкладки.
+          </p>
         </div>
       </section>
     </div>

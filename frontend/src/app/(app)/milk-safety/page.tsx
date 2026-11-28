@@ -69,7 +69,7 @@ function Inner() {
                     <span className="text-[12.5px] text-ink-2">{r.animal?.group}</span>
                   </div>
                   <Pill tone={live ? "warn" : r.effective_status === "expired" ? "crit" : "neutral"} dot>
-                    {live ? (r.days_left != null ? `ещё ${r.days_left} дн.` : "бессрочно") : r.effective_status === "expired" ? "срок истёк" : r.status === "lifted" ? "снято" : "отменено"}
+                    {live ? (r.days_left != null ? `ещё ${r.days_left} дн.` : "срок не подтверждён") : r.effective_status === "expired" ? "срок истёк" : r.status === "lifted" ? "снято" : "отменено"}
                   </Pill>
                 </div>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-2 px-5 py-4 text-[13px]">
@@ -80,7 +80,7 @@ function Inner() {
                   <div>
                     <div className="text-[11.5px] text-ink-3">Период</div>
                     <div className="tnum font-medium">
-                      {fmtDate(r.start_date)} – {r.end_date ? fmtDate(r.end_date) : "до снятия"}
+                      {fmtDate(r.start_date)} – {r.end_date ? fmtDate(r.end_date) : "до решения ветврача"}
                     </div>
                   </div>
                   <div>
