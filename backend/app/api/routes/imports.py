@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -27,7 +27,13 @@ from app.services.dataset import dataset_state, purge_demo
 
 router = APIRouter(prefix="/api/imports", tags=["import"])
 log = logging.getLogger("boviid.import")
-_lock = threading.Lock()
+# Cross-process mutual exclusion for imports / dry runs / demo purge: a PostgreSQL transaction-level advisory
+# lock taken inside the import transaction (released automatically on commit/rollback, also on a crash).
+IMPORT_LOCK_KEY = 0x1AC7_0C0E
+
+
+def _import_lock(db: Session) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": IMPORT_LOCK_KEY})
 
 
 def job_dict(j: ImportJob, with_preview: bool = True) -> dict:
@@ -125,25 +131,25 @@ def execute_dry_run(job_id: int) -> None:
         finally:
             s.close()
 
-    with _lock:
-        meta = SessionLocal()
-        job = meta.get(ImportJob, job_id)
-        path = Path(job.stored_path)
-        meta.close()
-        db = SessionLocal()
-        try:
-            wb = read_workbook(path)
-            job = db.get(ImportJob, job_id)
-            db.expunge(job)
-            summary = ImportPipeline(db, job, wb, dry_run=True).run()
-            db.rollback()
-            put(state="done", summary=summary, finished_at=datetime.now(UTC).isoformat())
-        except Exception as e:
-            db.rollback()
-            log.error("dry run failed: %s", traceback.format_exc())
-            put(state="failed", error=f"{type(e).__name__}: {e}", finished_at=datetime.now(UTC).isoformat())
-        finally:
-            db.close()
+    meta = SessionLocal()
+    job = meta.get(ImportJob, job_id)
+    path = Path(job.stored_path)
+    meta.close()
+    db = SessionLocal()
+    try:
+        _import_lock(db)
+        wb = read_workbook(path)
+        job = db.get(ImportJob, job_id)
+        db.expunge(job)
+        summary = ImportPipeline(db, job, wb, dry_run=True).run()
+        db.rollback()
+        put(state="done", summary=summary, finished_at=datetime.now(UTC).isoformat())
+    except Exception as e:
+        db.rollback()
+        log.error("dry run failed: %s", traceback.format_exc())
+        put(state="failed", error=f"{type(e).__name__}: {e}", finished_at=datetime.now(UTC).isoformat())
+    finally:
+        db.close()
 
 
 @router.post("/{job_id}/dry-run", summary="Проверочный прогон импорта без записи в базу")
@@ -163,40 +169,53 @@ def dry_run(job_id: int, db: Session = Depends(get_db), current: CurrentUser = D
 
 def execute_import(job_id: int, actor_id: int | None, replace_demo: bool = False) -> None:
     """Runs in a background thread with its own transaction. All-or-nothing for data rows."""
-    with _lock:
-        meta = SessionLocal()
-        job = meta.get(ImportJob, job_id)
-        path = Path(job.stored_path)
-        meta.close()
-        _set(job_id, status="running", started_at=datetime.now(UTC), progress=1, stage="Чтение книги", error=None)
-        db = SessionLocal()
-        try:
-            wb = read_workbook(path)
-            job = db.get(ImportJob, job_id)
-            purged = None
-            if replace_demo:
-                _set(job_id, stage="Удаление демонстрационных данных")
-                purged = purge_demo(db)
-            pipe = ImportPipeline(db, job, wb, lambda p, st: _set(job_id, progress=max(1, p), stage=st))
-            db.expunge(job)  # the pipeline only needs job.id; status is written by _set to avoid row locks
-            summary = pipe.run()
-            from app.models import User
-            from app.services.audit import audit as _audit
+    meta = SessionLocal()
+    job = meta.get(ImportJob, job_id)
+    path = Path(job.stored_path)
+    meta.close()
+    _set(job_id, status="running", started_at=datetime.now(UTC), progress=1, stage="Ожидание очереди импорта", error=None)
+    db = SessionLocal()
+    try:
+        _import_lock(db)
+        _set(job_id, stage="Чтение книги")
+        wb = read_workbook(path)
+        job = db.get(ImportJob, job_id)
+        purged = None
+        if replace_demo:
+            _set(job_id, stage="Удаление демонстрационных данных")
+            purged = purge_demo(db)
+        pipe = ImportPipeline(db, job, wb, lambda p, st: _set(job_id, progress=max(1, p), stage=st))
+        db.expunge(job)  # the pipeline only needs job.id; status is written by _set to avoid row locks
+        summary = pipe.run()
+        from app.models import User
+        from app.services.audit import audit as _audit
 
-            actor = db.get(User, actor_id) if actor_id else None
-            if purged is not None:
-                summary["purged_demo"] = purged
-                _audit(db, actor, "dataset.purge_demo", "import_job", job_id, purged)
-            _audit(db, actor, "import.run", "import_job", job_id,
-                   {"filename": job.filename, "totals": summary["totals"], "anomalies": summary["anomalies"].get("detected")})
-            db.commit()
-            _set(job_id, status="completed", progress=100, stage="Завершено", summary=summary, finished_at=datetime.now(UTC))
-        except Exception as e:
-            db.rollback()
-            log.error("import failed: %s", traceback.format_exc())
-            _set(job_id, status="failed", stage="Ошибка", error=f"{type(e).__name__}: {e}", finished_at=datetime.now(UTC))
-        finally:
-            db.close()
+        actor = db.get(User, actor_id) if actor_id else None
+        if purged is not None:
+            summary["purged_demo"] = purged
+            _audit(db, actor, "dataset.purge_demo", "import_job", job_id, purged)
+        _audit(db, actor, "import.run", "import_job", job_id,
+               {"filename": job.filename, "totals": summary["totals"], "anomalies": summary["anomalies"].get("detected")})
+        if get_settings().ml_auto_infer_after_import:
+            from app.models import MLModel as _M
+            from app.services import jobs as _jobs
+
+            if db.scalar(select(func.count(_M.id)).where(_M.status == "deployed")):
+                _jobs.enqueue(db, "ml.infer", {"reason": f"import {job_id}"}, actor, dedupe_key="ml.infer:all")
+        db.commit()
+        _set(job_id, status="completed", progress=100, stage="Завершено", summary=summary, finished_at=datetime.now(UTC))
+        try:
+            from app.services import jobs as _jobs
+
+            _jobs.notify()
+        except Exception:
+            log.exception("could not wake job workers")
+    except Exception as e:
+        db.rollback()
+        log.error("import failed: %s", traceback.format_exc())
+        _set(job_id, status="failed", stage="Ошибка", error=f"{type(e).__name__}: {e}", finished_at=datetime.now(UTC))
+    finally:
+        db.close()
 
 
 @router.post("/{job_id}/run", summary="Подтвердить и запустить импорт")
@@ -238,13 +257,13 @@ def dataset(db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.IM
 def purge(request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.SETTINGS_WRITE))):
     if db.scalar(select(func.count(ImportJob.id)).where(ImportJob.status.in_(["running", "queued"]))):
         raise HTTPException(409, "Идёт импорт — дождитесь его завершения")
-    with _lock:
-        stats = purge_demo(db)
-        from app.services.anomalies import detect_anomalies
+    _import_lock(db)
+    stats = purge_demo(db)
+    from app.services.anomalies import detect_anomalies
 
-        detect_anomalies(db)
-        audit(db, current, "dataset.purge_demo", "dataset", None, stats, client_ip(request))
-        db.commit()
+    detect_anomalies(db)
+    audit(db, current, "dataset.purge_demo", "dataset", None, stats, client_ip(request))
+    db.commit()
     return {**stats, "dataset": dataset_state(db)}
 
 

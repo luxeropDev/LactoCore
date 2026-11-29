@@ -1,0 +1,56 @@
+{
+  "note": "SYNTHETIC data; single machine; numbers are wall-clock best-of-N",
+  "config": {
+    "animals": 15000
+  },
+  "dataset": {
+    "animals": 15000,
+    "milk_measurements": 416033,
+    "vet_records": 10075,
+    "inseminations": 49820,
+    "first_animal": 1
+  },
+  "load_seconds": 73.6,
+  "api_ms": {
+    "GET /api/animals (registry page 1)": 74.2,
+    "GET /api/animals?q=10500 (search)": 53.1,
+    "GET /api/animals/{id} (passport overview)": 44.3,
+    "GET /api/animals/{id}/timeline": 35.9,
+    "GET /api/herd/dashboard": 261.0,
+    "GET /api/herd/analytics": 1139.4,
+    "GET /api/milk-safety/today": 16.9,
+    "GET /api/tasks/today (zootech view as manager)": 1968.2
+  },
+  "quality_ms": {
+    "detect_anomalies — full herd": 22579.0,
+    "detect_anomalies — incremental (1 animal, after a form)": 28.4
+  },
+  "anomalies_detected": 44842,
+  "ml_ms": {
+    "ml.dataset.load (all rows)": 2642.1,
+    "ml.features.build_base (all rows)": 7666.6,
+    "train_and_register yield_forecast": 29626.2,
+    "yield_forecast_status": "ready",
+    "train_and_register milk_anomaly": 35617.1,
+    "milk_anomaly_status": "ready",
+    "train_and_register udder_risk": 17185.6,
+    "udder_risk_status": "ready",
+    "run_inference — whole herd (all deployed models)": 102309.8,
+    "inference_counts": {
+      "yield_forecast": {
+        "scored": 11874
+      },
+      "udder_risk": {
+        "scored": 11874,
+        "flagged": 587
+      },
+      "milk_anomaly": {
+        "scored": 31083,
+        "flagged": 176,
+        "threshold": 0.54816
+      }
+    },
+    "run_inference — single animal (after a control milking)": 172.8
+  },
+  "peak_rss_mb": 1465.2
+}

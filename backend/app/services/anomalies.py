@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import farm_today
@@ -37,6 +37,7 @@ SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 CATEGORY_LABELS = {
     "identity": "Идентификация", "lifecycle": "Жизненный цикл", "reproduction": "Воспроизводство",
     "veterinary": "Ветеринария", "productivity": "Продуктивность", "import": "Импорт",
+    "ml": "ML-находки (требуют проверки)",
 }
 
 EVENT_TABLES = [
@@ -73,13 +74,45 @@ def _fmt(d: date | None) -> str:
     return d.strftime("%d.%m.%Y") if d else "—"
 
 
-def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str, Any]:
-    animals = {a.id: a for a in db.execute(select(Animal.id, Animal.inventory_number, Animal.inzh, Animal.inzh_raw, Animal.inzh_status,
-                                                  Animal.name, Animal.birth_date, Animal.arrival_date, Animal.departure_date,
-                                                  Animal.status, Animal.sex, Animal.notes, Animal.source_sheet, Animal.source_row,
-                                                  Animal.current_group_id, Animal.origin_type)).all()}
+def _scope_animal_ids(db: Session, animal_ids) -> set[int]:
+    """The animals themselves plus every record sharing their INZh or inventory number (identity rules compare them)."""
+    ids = {int(i) for i in animal_ids if i}
+    if not ids:
+        return set()
+    base = db.execute(select(Animal.inzh, Animal.inventory_number).where(Animal.id.in_(ids))).all()
+    inzhs = {r.inzh for r in base if r.inzh}
+    invs = {r.inventory_number for r in base if r.inventory_number}
+    cond = Animal.id.in_(ids)
+    if inzhs:
+        cond = or_(cond, Animal.inzh.in_(inzhs))
+    if invs:
+        cond = or_(cond, Animal.inventory_number.in_(invs))
+    return set(db.scalars(select(Animal.id).where(cond)))
+
+
+def detect_anomalies(db: Session, import_job_id: int | None = None, animal_ids=None) -> dict[str, Any]:
+    """Run the rule set.
+
+    ``animal_ids=None`` — full herd scan (after an import, on demand, scheduled job).
+    ``animal_ids=[...]`` — incremental: only the given animals and the records that share their identifiers are
+    loaded and re-evaluated; anomalies of other animals are not touched. Used after every journal form.
+    """
+    scoped = animal_ids is not None
+    scope: set[int] = _scope_animal_ids(db, animal_ids) if scoped else set()
+    if scoped and not scope:
+        return {"detected": 0, "new": 0, "obsolete": 0, "by_severity": {}, "by_category": {}, "scope": 0}
+    aq = select(Animal.id, Animal.inventory_number, Animal.inzh, Animal.inzh_raw, Animal.inzh_status,
+                Animal.name, Animal.birth_date, Animal.arrival_date, Animal.departure_date,
+                Animal.status, Animal.sex, Animal.notes, Animal.source_sheet, Animal.source_row,
+                Animal.current_group_id, Animal.origin_type).where(Animal.status != "merged")
+    if scoped:
+        aq = aq.where(Animal.id.in_(scope))
+    animals = {a.id: a for a in db.execute(aq).all()}
     c = _Collector(animals)
     today = farm_today()
+
+    def lim(q, col):
+        return q.where(col.in_(scope)) if scoped else q
 
     # ------------------------------------------------------------------ identity
     for a in animals.values():
@@ -143,8 +176,8 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                       f"{len(dl)} записи с инв. № {inv} и датой рождения {_fmt(bd)}, но разными ИНЖ.",
                       "Сравнить записи и при необходимости объединить вручную", dl[0].id, "animal", dl[0].id, details={"animal_ids": [x.id for x in dl]})
 
-    # unresolved / low-confidence links
-    for model, etype, label in EVENT_TABLES + [(Departure, "departure", "выбытие")]:
+    # unresolved / low-confidence links (events without an animal — only in a full scan)
+    for model, etype, label in ([] if scoped else EVENT_TABLES + [(Departure, "departure", "выбытие")]):
         q = select(model.id, model.event_date, model.inventory_raw, model.resolution_status, model.resolution_note, model.source_sheet, model.source_row, model.animal_id) \
             .where(model.resolution_status.in_(["unresolved", "ambiguous", "resolved_low"]))
         if model is VeterinaryEvent:
@@ -160,8 +193,8 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
 
     # ------------------------------------------------------------------ lifecycle
     for model, etype, label in EVENT_TABLES:
-        q = select(model.id, model.animal_id, model.event_date, model.source_sheet, model.source_row).where(
-            model.animal_id.is_not(None), model.event_date.is_not(None))
+        q = lim(select(model.id, model.animal_id, model.event_date, model.source_sheet, model.source_row).where(
+            model.animal_id.is_not(None), model.event_date.is_not(None)), model.animal_id)
         for eid, aid, d, sheet, row in db.execute(q):
             a = animals.get(aid)
             if not a:
@@ -176,8 +209,8 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                       "Проверить, не относится ли запись к другому животному с тем же инв. №", aid, etype, eid, sheet, row)
 
     dep_by_animal: dict[int, list] = defaultdict(list)
-    for d in db.execute(select(Departure.id, Departure.animal_id, Departure.event_date, Departure.departure_type, Departure.source_sheet,
-                               Departure.source_row).where(Departure.animal_id.is_not(None))):
+    for d in db.execute(lim(select(Departure.id, Departure.animal_id, Departure.event_date, Departure.departure_type, Departure.source_sheet,
+                                   Departure.source_row).where(Departure.animal_id.is_not(None)), Departure.animal_id)):
         dep_by_animal[d.animal_id].append(d)
     type_to_status = {"sold": "sold", "culled": "culled", "dead": "dead"}
     status_ru = {"active": "В стаде", "sold": "Продана", "culled": "Выбракована", "dead": "Погибла", "departed": "Выбыла"}
@@ -205,8 +238,9 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
 
     groups = {g.id: g.name for g in db.scalars(select(TechGroup))}
     moves: dict[int, list] = defaultdict(list)
-    for m in db.execute(select(GroupMovement.id, GroupMovement.animal_id, GroupMovement.event_date, GroupMovement.from_group_id,
-                               GroupMovement.to_group_id).where(GroupMovement.animal_id.is_not(None), GroupMovement.event_date.is_not(None))
+    for m in db.execute(lim(select(GroupMovement.id, GroupMovement.animal_id, GroupMovement.event_date, GroupMovement.from_group_id,
+                                   GroupMovement.to_group_id).where(GroupMovement.animal_id.is_not(None), GroupMovement.event_date.is_not(None)),
+                            GroupMovement.animal_id)
                         .order_by(GroupMovement.animal_id, GroupMovement.event_date, GroupMovement.id)):
         moves[m.animal_id].append(m)
     for aid, lst in moves.items():
@@ -224,18 +258,19 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
 
     # ------------------------------------------------------------------ reproduction
     ins_by_animal: dict[int, list] = defaultdict(list)
-    for r in db.execute(select(Insemination.id, Insemination.animal_id, Insemination.event_date, Insemination.bull_id, Insemination.bull_raw,
-                               Insemination.source_sheet, Insemination.source_row).order_by(Insemination.event_date)):
+    for r in db.execute(lim(select(Insemination.id, Insemination.animal_id, Insemination.event_date, Insemination.bull_id, Insemination.bull_raw,
+                                   Insemination.source_sheet, Insemination.source_row), Insemination.animal_id).order_by(Insemination.event_date)):
         if r.bull_raw and not r.bull_id:
             c.add(f"UNRESOLVED_BULL:{r.id}", "UNRESOLVED_BULL", "reproduction", "low", "Бык не найден в справочнике",
                   f"Осеменение {_fmt(r.event_date)}: бык «{r.bull_raw}» отсутствует в справочнике быков.",
                   "Добавить быка в справочник или исправить кличку/код", r.animal_id, "insemination", r.id, r.source_sheet, r.source_row)
         if r.animal_id and r.event_date:
             ins_by_animal[r.animal_id].append(r)
-    us_results = {iid for (iid,) in db.execute(select(UltrasoundResult.insemination_id).where(UltrasoundResult.result.is_not(None)))}
+    us_results = {iid for (iid,) in db.execute(lim(select(UltrasoundResult.insemination_id).where(UltrasoundResult.result.is_not(None)),
+                                                   UltrasoundResult.animal_id))}
     calv_by_animal: dict[int, list] = defaultdict(list)
-    for r in db.execute(select(Calving.id, Calving.animal_id, Calving.event_date, Calving.lactation_number, Calving.source_sheet, Calving.source_row)
-                        .where(Calving.animal_id.is_not(None), Calving.event_date.is_not(None)).order_by(Calving.event_date)):
+    for r in db.execute(lim(select(Calving.id, Calving.animal_id, Calving.event_date, Calving.lactation_number, Calving.source_sheet, Calving.source_row)
+                            .where(Calving.animal_id.is_not(None), Calving.event_date.is_not(None)), Calving.animal_id).order_by(Calving.event_date)):
         calv_by_animal[r.animal_id].append(r)
     first_ins = db.scalar(select(func.min(Insemination.event_date)))
     for aid, lst in ins_by_animal.items():
@@ -278,15 +313,16 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                     c.add(f"CALVING_NO_INSEM:{cv.id}", "CALVING_WITHOUT_INSEMINATION", "reproduction", "low", "Отёл без записи об осеменении",
                           f"Отёл {_fmt(cv.event_date)}: не найдено осеменение за 255–300 дней до отёла. {c.label(aid)}.",
                           "Внести недостающее осеменение (бык, дата)", aid, "calving", cv.id, cv.source_sheet, cv.source_row)
-    for cid, sex_raw, cal_id in db.execute(select(Calf.id, Calf.sex_raw, Calf.calving_id).where(Calf.sex.is_(None))):
-        cv = db.get(Calving, cal_id)
+    for cid, sex_raw, cv in db.execute(lim(select(Calf.id, Calf.sex_raw, Calving).join(Calving, Calving.id == Calf.calving_id)
+                                           .where(Calf.sex.is_(None)), Calving.animal_id)):
         c.add(f"CALF_NO_DATA:{cid}", "CALF_DATA_MISSING", "reproduction", "low", "Не указан пол приплода",
               f"Отёл {_fmt(cv.event_date)}: исход «{sex_raw or '—'}» не распознан.", "Уточнить пол и состояние телёнка",
               cv.animal_id, "calving", cv.id, cv.source_sheet, cv.source_row)
 
     # ------------------------------------------------------------------ veterinary
-    for r in db.execute(select(VeterinaryRecord.id, VeterinaryRecord.animal_id, VeterinaryRecord.event_date, VeterinaryRecord.diagnosis,
-                               VeterinaryRecord.treatment, VeterinaryRecord.medication, VeterinaryRecord.source_sheet, VeterinaryRecord.source_row)):
+    for r in db.execute(lim(select(VeterinaryRecord.id, VeterinaryRecord.animal_id, VeterinaryRecord.event_date, VeterinaryRecord.diagnosis,
+                                   VeterinaryRecord.treatment, VeterinaryRecord.medication, VeterinaryRecord.source_sheet, VeterinaryRecord.source_row),
+                            VeterinaryRecord.animal_id)):
         if not r.diagnosis:
             c.add(f"VET_NO_DX:{r.id}", "VET_INCOMPLETE", "veterinary", "medium", "Не указан диагноз",
                   f"Ветеринарная запись {_fmt(r.event_date)} без диагноза (лечение: «{r.treatment or '—'}»).",
@@ -295,18 +331,18 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
             c.add(f"VET_NO_MED:{r.id}", "VET_NO_MEDICATION", "veterinary", "medium", "Лечение без указания препарата",
                   f"{_fmt(r.event_date)}: «{r.diagnosis}», лечение «{r.treatment}», препарат не указан. Ограничение на молоко не может быть проверено.",
                   "Указать применённый препарат", r.animal_id, "vet_record", r.id, r.source_sheet, r.source_row)
-    for r in db.scalars(select(MilkRestriction).where(MilkRestriction.status == "active", MilkRestriction.end_date.is_not(None),
-                                                      MilkRestriction.end_date < today)):
+    for r in db.scalars(lim(select(MilkRestriction).where(MilkRestriction.status == "active", MilkRestriction.end_date.is_not(None),
+                                                          MilkRestriction.end_date < today), MilkRestriction.animal_id)):
         c.add(f"RESTRICTION_EXPIRED:{r.id}", "RESTRICTION_EXPIRED_OPEN", "veterinary", "medium", "Истёкшее ограничение не закрыто",
               f"Ограничение на молоко ({r.medication}) истекло {_fmt(r.end_date)}, но не закрыто ветврачом.",
               "Ветврачу подтвердить снятие ограничения", r.animal_id, "restriction", r.id)
 
     # ------------------------------------------------------------------ productivity
     milk_by_animal: dict[int, list] = defaultdict(list)
-    for r in db.execute(select(MilkMeasurement.id, MilkMeasurement.animal_id, MilkMeasurement.event_date, MilkMeasurement.milk_kg,
-                               MilkMeasurement.fat_pct, MilkMeasurement.protein_pct, MilkMeasurement.scc_thousand, MilkMeasurement.is_valid,
-                               MilkMeasurement.lactation_number, MilkMeasurement.lactation_number_raw, MilkMeasurement.days_in_milk,
-                               MilkMeasurement.source_sheet, MilkMeasurement.source_row)):
+    for r in db.execute(lim(select(MilkMeasurement.id, MilkMeasurement.animal_id, MilkMeasurement.event_date, MilkMeasurement.milk_kg,
+                                   MilkMeasurement.fat_pct, MilkMeasurement.protein_pct, MilkMeasurement.scc_thousand, MilkMeasurement.is_valid,
+                                   MilkMeasurement.lactation_number, MilkMeasurement.lactation_number_raw, MilkMeasurement.days_in_milk,
+                                   MilkMeasurement.source_sheet, MilkMeasurement.source_row), MilkMeasurement.animal_id)):
         if not r.is_valid:
             c.add(f"MILK_INVALID:{r.id}", "MILK_INVALID", "productivity", "high", "Недопустимое значение контрольной дойки",
                   f"{_fmt(r.event_date)}: удой {r.milk_kg} кг, жир {r.fat_pct}%, белок {r.protein_pct}%, СОМК {r.scc_thousand} тыс./мл — значение вне физиологического диапазона (вероятна ошибка разделителя).",
@@ -336,7 +372,7 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                   no_comp[0].source_sheet, no_comp[0].source_row)
 
     # ------------------------------------------------------------------ import issues
-    if import_job_id:
+    if import_job_id and not scoped:
         sev = {"INVALID_DATE": "medium", "MISSING_COLUMNS": "critical", "MISSING_SHEET": "critical", "DUPLICATE_SOURCE_ROW": "low",
                "UNKNOWN_GROUP": "medium", "UNKNOWN_BREED": "low", "UNKNOWN_STATUS": "medium", "INVALID_VALUE": "medium", "MISSING_DATE": "medium"}
         titles = {"INVALID_DATE": "Некорректная дата в источнике", "MISSING_COLUMNS": "Отсутствуют обязательные столбцы",
@@ -348,12 +384,26 @@ def detect_anomalies(db: Session, import_job_id: int | None = None) -> dict[str,
                   "Исправить значение в исходном файле и повторить импорт", None, "import_issue", iss.id, iss.sheet, iss.row_number,
                   details={"column": iss.column, "value": iss.value, "job_id": import_job_id})
 
-    return _persist(db, c.items)
+    stats = _persist(db, c.items, scope if scoped else None)
+    stats["scope"] = len(scope) if scoped else "full"
+    return stats
 
 
-def _persist(db: Session, found: dict[str, dict]) -> dict[str, Any]:
+# Categories owned by other producers: import issues are tied to a job; ML findings are written by app.ml.inference.
+EXTERNAL_CATEGORIES = ("import", "ml")
+
+
+def _persist(db: Session, found: dict[str, dict], scope: set[int] | None = None) -> dict[str, Any]:
     now = datetime.now(UTC)
-    existing = {a.fingerprint: a for a in db.scalars(select(Anomaly))}
+    if scope is None:
+        existing = {a.fingerprint: a for a in db.scalars(select(Anomaly))}
+        candidates = existing
+    else:
+        candidates = {a.fingerprint: a for a in db.scalars(select(Anomaly).where(Anomaly.animal_id.in_(scope)))}
+        existing = dict(candidates)
+        missing = [fp for fp in found if fp not in existing]
+        for i in range(0, len(missing), 5000):
+            existing.update({a.fingerprint: a for a in db.scalars(select(Anomaly).where(Anomaly.fingerprint.in_(missing[i:i + 5000])))})
     new = 0
     for fp, data in found.items():
         cur = existing.get(fp)
@@ -367,8 +417,8 @@ def _persist(db: Session, found: dict[str, dict]) -> dict[str, Any]:
             db.add(Anomaly(**data, status="open", detected_at=now, last_seen_at=now))
             new += 1
     obsolete = 0
-    for fp, a in existing.items():
-        if fp not in found and a.status in ("open", "reviewed") and a.category != "import":
+    for fp, a in candidates.items():
+        if fp not in found and a.status in ("open", "reviewed") and a.category not in EXTERNAL_CATEGORIES:
             a.status = "obsolete"
             a.resolution_note = (a.resolution_note or "") + " [не воспроизводится при повторной проверке]"
             obsolete += 1

@@ -328,6 +328,8 @@ function AnomalyDialog({ a, onClose, onDone, canResolve, userName }: { a: Anomal
             </div>
           </div>
         )}
+        {ids.length > 1 && ["POSSIBLE_DUPLICATE", "INZH_DUPLICATE"].includes(a.code) && <MergeLink ids={ids} />}
+        {a.category === "ml" && <MLDetails details={a.details} />}
         {canResolve && a.entity_type && a.entity_id && IDENTITY_ENTITIES.includes(a.entity_type) && IDENTITY_CODES.includes(a.code) && !["resolved", "dismissed"].includes(a.status) && (
           <IdentityPanel
             entityType={a.entity_type}
@@ -412,5 +414,53 @@ export default function Page() {
     <Suspense>
       <Inner />
     </Suspense>
+  );
+}
+
+function MergeLink({ ids }: { ids: number[] }) {
+  const { can } = useAuth();
+  if (!can("animals:merge")) return null;
+  return (
+    <Link href={`/merge?target=${ids[0]}&source=${ids[1]}`} className="btn btn-secondary btn-sm">
+      Сравнить и объединить вручную
+    </Link>
+  );
+}
+
+type MLContribution = { feature: string; label: string; value: number | null; reference: number | null; contribution: number };
+function MLDetails({ details }: { details: Record<string, unknown> | null }) {
+  if (!details) return null;
+  const exp = details.explanation as { method: string; contributions: MLContribution[] } | undefined;
+  const thr = details.threshold as { score: number; rule: string } | undefined;
+  return (
+    <div className="rounded-xl border border-line px-3.5 py-3 text-[12.5px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">
+          Модель {String(details.model)} v{String(details.version)}
+        </span>
+        <span className="tnum text-ink-2">
+          оценка {Number(details.score).toFixed(3)} · порог {thr?.score} ({thr?.rule})
+        </span>
+        {details.data_origin && details.data_origin !== "real" ? <span className="text-warn">обучена на демо-данных</span> : null}
+      </div>
+      {exp && (
+        <ul className="mt-2 space-y-0.5">
+          {exp.contributions.slice(0, 5).map((c) => (
+            <li key={c.feature} className="flex justify-between gap-3">
+              <span className="text-ink-2">
+                {c.contribution > 0 ? "↑" : "↓"} {c.label}
+              </span>
+              <span className="tnum">
+                {c.value ?? "нет данных"}
+                {c.reference != null ? <span className="text-ink-3"> / обычно {c.reference}</span> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-2 text-[11px] text-ink-3">
+        {exp?.method}. Модель указывает на отклонение; подтвердить или отклонить находку может только специалист — решение станет обратной связью для модели.
+      </div>
+    </div>
   );
 }

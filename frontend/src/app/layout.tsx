@@ -10,10 +10,16 @@ export const metadata: Metadata = {
   description: "Единая платформа учёта молочного стада: цифровые паспорта животных, история событий, контроль качества данных и аналитика.",
   icons: { icon: "/icon.svg" },
 };
-export const viewport: Viewport = { themeColor: "#0b0c0e", colorScheme: "dark light" };
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0b0c0e" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f5f7" },
+  ],
+  colorScheme: "dark light",
+};
 
 // Dark is the default; "system" follows the OS. Applied before first paint to avoid a flash.
-const themeScript = `(function(){var t='dark';try{t=localStorage.getItem('boviid-theme')||'dark'}catch(e){}document.documentElement.setAttribute('data-theme',t)})()`;
+const themeScript = `(function(){var t='dark';try{t=localStorage.getItem('boviid-theme')||'dark'}catch(e){}if(t!=='light'&&t!=='dark'&&t!=='system')t='dark';document.documentElement.setAttribute('data-theme',t)})()`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

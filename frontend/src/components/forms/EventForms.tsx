@@ -74,20 +74,67 @@ function Footer({ onClose, onSubmit, busy, label = "Сохранить" }: { onC
 const useDicts = () => useApi<Dictionaries>("/api/dictionaries").data;
 
 // --------------------------------------------------------------------------- insemination
+type RelationshipCheck = {
+  level: "warning" | "notice" | "clear_known" | "insufficient";
+  message: string;
+  offspring_inbreeding: number;
+  paths: { relationship: string; generations_from_cow: number; offspring_inbreeding: number; via: AnimalBrief[] }[];
+  examined: string[];
+  completeness: { known: number; of: number; share: number | null };
+};
+
+export function RelationshipPanel({ check }: { check: RelationshipCheck }) {
+  const tone = check.level === "warning" ? "bg-crit-soft text-crit" : check.level === "notice" || check.level === "insufficient" ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok";
+  return (
+    <div className={`rounded-xl px-3 py-2.5 text-[13px] ${tone}`}>
+      <div className="font-medium">{check.message}</div>
+      {check.paths.map((p, i) => (
+        <div key={i} className="mt-1 text-[12.5px]">
+          Цепочка: {p.via.map((x) => `№ ${x.inventory_number ?? "—"}${x.name ? ` (${x.name})` : ""}`).join(" → ")} → бык · F ≈ {(p.offspring_inbreeding * 100).toFixed(2)}%
+        </div>
+      ))}
+      <details className="mt-1 text-[12px] opacity-90">
+        <summary className="cursor-pointer">Что проверено · полнота родословной {check.completeness.known}/{check.completeness.of}</summary>
+        <ul className="mt-1 list-disc pl-4">
+          {check.examined.map((x, i) => (
+            <li key={i}>{x}</li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 export function InseminationDialog({ open, onClose, onSaved, animal }: Base) {
   const dicts = useDicts();
   const [a, setA] = useState<RegistryRow | null>(null);
   const [f, setF] = useState({ date: todayISO(), bull_id: "", semen_type: "Обычное", technician: "", heat_detection: "визуально", notes: "" });
   const [err, setErr] = useState<Record<string, string>>({});
+  const [check, setCheck] = useState<RelationshipCheck | null>(null);
+  const [ack, setAck] = useState(false);
   const { busy, serverError, run } = useSubmit(onClose, onSaved);
+  const animalId = animal?.id ?? a?.id;
+  useEffect(() => {
+    setCheck(null);
+    setAck(false);
+    if (!animalId || !f.bull_id) return;
+    let live = true;
+    api<RelationshipCheck>(`/api/animals/${animalId}/relationship-check`, { query: { bull_id: f.bull_id } })
+      .then((c) => live && setCheck(c))
+      .catch(() => live && setCheck(null));
+    return () => {
+      live = false;
+    };
+  }, [animalId, f.bull_id]);
   const submit = () => {
     const e: Record<string, string> = {};
-    if (!animal && !a) e.animal = "Выберите животное";
+    if (!animalId) e.animal = "Выберите животное";
     if (!f.date) e.date = "Укажите дату";
     if (!f.bull_id) e.bull = "Выберите быка";
+    if (check?.level === "warning" && !ack) e.ack = "Подтвердите, что видели предупреждение о родстве";
     setErr(e);
     if (Object.keys(e).length) return;
-    run("/api/reproduction", { ...f, animal_id: animal?.id ?? a!.id, bull_id: Number(f.bull_id) }, "Осеменение зарегистрировано");
+    run("/api/reproduction", { ...f, animal_id: animalId, bull_id: Number(f.bull_id), acknowledge_relationship: ack }, "Осеменение зарегистрировано");
   };
   return (
     <Dialog open={open} onClose={onClose} title="Осеменение" footer={<Footer onClose={onClose} onSubmit={submit} busy={busy} />}>
@@ -98,7 +145,7 @@ export function InseminationDialog({ open, onClose, onSaved, animal }: Base) {
         <Field label="Дата *" error={err.date}>
           <input type="date" className="input" max={todayISO()} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
         </Field>
-        <Field label="Бык *" error={err.bull}>
+        <Field label="Бык *" error={err.bull} hint="Родство проверяется по известной родословной коровы">
           <select className="input" value={f.bull_id} onChange={(e) => setF({ ...f, bull_id: e.target.value })} aria-invalid={!!err.bull}>
             <option value="">Выберите</option>
             {dicts?.bulls.map((b) => (
@@ -108,6 +155,18 @@ export function InseminationDialog({ open, onClose, onSaved, animal }: Base) {
             ))}
           </select>
         </Field>
+        {check && (
+          <div className="sm:col-span-2">
+            <RelationshipPanel check={check} />
+            {check.level === "warning" && (
+              <label className="mt-2 flex items-start gap-2 text-[13px]">
+                <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                <span>Предупреждение о возможном родстве рассмотрено, осеменение этим быком подтверждаю</span>
+              </label>
+            )}
+            {err.ack && <div className="mt-1 text-[12px] text-crit">{err.ack}</div>}
+          </div>
+        )}
         <Field label="Тип семени">
           <select className="input" value={f.semen_type} onChange={(e) => setF({ ...f, semen_type: e.target.value })}>
             <option>Обычное</option>
@@ -344,22 +403,59 @@ export function MovementDialog({ open, onClose, onSaved, animal }: Base) {
 }
 
 // --------------------------------------------------------------------------- veterinary
+type Medication = { id: number; name: string; milk_withdrawal_days: number | null; source: string | null; verified: boolean };
+
+function addDays(iso: string, n: number) {
+  const d = new Date(iso + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
 export function VetDialog({ open, onClose, onSaved, animal }: Base) {
   const [a, setA] = useState<RegistryRow | null>(null);
   const [f, setF] = useState({ date: todayISO(), diagnosis: "", treatment: "", medication: "", dose: "", duration_days: "", outcome: "", notes: "", move_to_hospital: false });
+  // milk decision — part of the same record, saved in one transaction
+  const [milk, setMilk] = useState<"set" | "not_required" | "">("");
+  const [r, setR] = useState({ mode: "confirmed" as "confirmed" | "open", end_date: "", basis: "", reason: "" });
   const [err, setErr] = useState<Record<string, string>>({});
   const { busy, serverError, run } = useSubmit(onClose, onSaved);
+  const meds = useApi<{ items: Medication[] }>(f.medication.trim().length >= 2 ? `/api/medications?q=${encodeURIComponent(f.medication.trim())}` : null).data?.items;
+  const ref = meds?.find((m) => m.name.toLowerCase() === f.medication.trim().toLowerCase());
+  const treatmentEnd = f.duration_days ? addDays(f.date, Number(f.duration_days) - 1) : f.date;
+  const suggested = ref?.verified && ref.milk_withdrawal_days != null ? addDays(treatmentEnd, ref.milk_withdrawal_days) : null;
+  const needDecision = f.medication.trim().length > 0;
   const submit = () => {
     const e: Record<string, string> = {};
     if (!animal && !a) e.animal = "Выберите животное";
     if (f.diagnosis.trim().length < 2) e.diagnosis = "Укажите диагноз";
     if (f.duration_days && (Number(f.duration_days) < 1 || Number(f.duration_days) > 120)) e.duration = "1–120 дней";
+    if (needDecision && !milk) e.milk = "Примите решение по молоку";
+    if (milk === "set") {
+      if (r.mode === "confirmed" && !r.end_date) e.end_date = "Укажите подтверждённую дату или выберите «срок неизвестен»";
+      if (r.end_date && r.end_date < f.date) e.end_date = "Раньше даты лечения";
+      if (r.basis.trim().length < 5) e.basis = "Укажите основание (инструкция, номер, срок выведения)";
+    }
+    if (milk === "not_required" && r.reason.trim().length < 3) e.reason = "Укажите причину";
     setErr(e);
     if (Object.keys(e).length) return;
-    run("/api/veterinary", { ...f, animal_id: animal?.id ?? a!.id, duration_days: f.duration_days ? Number(f.duration_days) : null, outcome: f.outcome || null }, "Ветеринарная запись сохранена");
+    const restriction =
+      milk === "set" ? { open_ended: r.mode === "open", end_date: r.mode === "open" ? null : r.end_date, basis: r.basis, medication_id: ref?.id ?? null } : null;
+    run(
+      "/api/veterinary",
+      {
+        ...f,
+        animal_id: animal?.id ?? a!.id,
+        duration_days: f.duration_days ? Number(f.duration_days) : null,
+        outcome: f.outcome || null,
+        medication: f.medication || null,
+        restriction,
+        restriction_not_required: milk === "not_required" ? r.reason : null,
+      },
+      milk === "set" ? "Лечение и ограничение на молоко сохранены" : "Ветеринарная запись сохранена",
+    );
   };
   return (
-    <Dialog open={open} onClose={onClose} title="Ветеринарная запись" width={620} description="Ограничение на молоко устанавливается отдельно — только по подтверждённому сроку из инструкции к препарату." footer={<Footer onClose={onClose} onSubmit={submit} busy={busy} />}>
+    <Dialog open={open} onClose={onClose} title="Ветеринарная запись" width={640} description="Лечение и решение по молоку сохраняются вместе: запись не создаётся наполовину." footer={<Footer onClose={onClose} onSubmit={submit} busy={busy} />}>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <AnimalField animal={animal} value={a} onChange={setA} error={err.animal} />
@@ -378,8 +474,13 @@ export function VetDialog({ open, onClose, onSaved, animal }: Base) {
         <Field label="Лечение" className="sm:col-span-2">
           <input className="input" value={f.treatment} onChange={(e) => setF({ ...f, treatment: e.target.value })} />
         </Field>
-        <Field label="Препарат">
-          <input className="input" value={f.medication} onChange={(e) => setF({ ...f, medication: e.target.value })} />
+        <Field label="Препарат" hint={ref ? (ref.verified ? `В справочнике: выведение ${ref.milk_withdrawal_days} дн.` : "В справочнике, срок выведения не подтверждён") : undefined}>
+          <input className="input" list="med-list" value={f.medication} onChange={(e) => setF({ ...f, medication: e.target.value })} />
+          <datalist id="med-list">
+            {meds?.map((m) => (
+              <option key={m.id} value={m.name} />
+            ))}
+          </datalist>
         </Field>
         <Field label="Доза">
           <input className="input" value={f.dose} onChange={(e) => setF({ ...f, dose: e.target.value })} />
@@ -398,6 +499,52 @@ export function VetDialog({ open, onClose, onSaved, animal }: Base) {
         <label className="flex items-center gap-2 text-[13px] text-ink-2 sm:col-span-2">
           <input type="checkbox" className="accent-[var(--accent)]" checked={f.move_to_hospital} onChange={(e) => setF({ ...f, move_to_hospital: e.target.checked })} /> Перевести в группу «Госпиталь»
         </label>
+        {needDecision && (
+          <fieldset className="rounded-2xl border border-line bg-surface-2 p-4 sm:col-span-2">
+            <legend className="px-1 text-[13px] font-semibold">Молоко после лечения *</legend>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <Seg<"set" | "not_required" | "">
+                value={milk}
+                onChange={setMilk}
+                options={[
+                  { value: "set", label: "Установить ограничение" },
+                  { value: "not_required", label: "Не требуется" },
+                ]}
+              />
+            </div>
+            {err.milk && <div className="mb-2 text-[12px] text-crit">{err.milk}</div>}
+            {milk === "set" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Срок">
+                  <select className="input" value={r.mode} onChange={(e) => setR({ ...r, mode: e.target.value as "confirmed" | "open" })}>
+                    <option value="confirmed">Подтверждён инструкцией</option>
+                    <option value="open">Срок неизвестен — до снятия ветврачом</option>
+                  </select>
+                </Field>
+                {r.mode === "confirmed" && (
+                  <Field label="Дата окончания *" error={err.end_date} hint={suggested ? `По справочнику: ${suggested} — проверьте` : "Система срок не придумывает"}>
+                    <div className="flex gap-2">
+                      <input type="date" className="input" min={f.date} value={r.end_date} onChange={(e) => setR({ ...r, end_date: e.target.value })} />
+                      {suggested && (
+                        <button type="button" className="btn btn-secondary btn-sm h-9" onClick={() => setR({ ...r, end_date: suggested, basis: r.basis || `${ref!.name}: ${ref!.source}` })}>
+                          Подставить
+                        </button>
+                      )}
+                    </div>
+                  </Field>
+                )}
+                <Field label="Основание *" error={err.basis} className="sm:col-span-2" hint="Инструкция/наставление, номер регистрации, указанный срок выведения">
+                  <input className="input" value={r.basis} onChange={(e) => setR({ ...r, basis: e.target.value })} />
+                </Field>
+              </div>
+            )}
+            {milk === "not_required" && (
+              <Field label="Почему не требуется *" error={err.reason}>
+                <input className="input" placeholder="Например: наружное средство без срока выведения по инструкции" value={r.reason} onChange={(e) => setR({ ...r, reason: e.target.value })} />
+              </Field>
+            )}
+          </fieldset>
+        )}
       </div>
       <ServerError text={serverError} />
     </Dialog>

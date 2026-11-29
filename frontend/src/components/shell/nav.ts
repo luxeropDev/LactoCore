@@ -1,6 +1,8 @@
 import {
   ArrowLeftRight,
   BarChart3,
+  Brain,
+  ListChecks,
   Baby,
   BookOpenCheck,
   FileSpreadsheet,
@@ -28,6 +30,7 @@ export const NAV: NavGroup[] = [
     label: "Обзор",
     items: [
       { href: "/dashboard", label: "Главная", icon: LayoutDashboard, perm: "dashboard:read" },
+      { href: "/tasks", label: "Задачи на сегодня", icon: ListChecks, perm: "tasks:read" },
       { href: "/animals", label: "Реестр животных", icon: TableProperties, perm: "animals:read" },
       { href: "/passports", label: "Цифровые паспорта", icon: ScanLine, perm: "animals:read" },
     ],
@@ -54,6 +57,7 @@ export const NAV: NavGroup[] = [
     label: "Аналитика",
     items: [
       { href: "/analytics", label: "Аналитика стада", icon: BarChart3, perm: "analytics:read" },
+      { href: "/ml", label: "ML-платформа", icon: Brain, perm: "ml:read" },
       { href: "/quality", label: "Контроль данных", icon: ShieldCheck, perm: "quality:read" },
       { href: "/assistant", label: "AI-ассистент", icon: Sparkles, perm: "ai:query" },
     ],

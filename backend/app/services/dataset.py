@@ -78,5 +78,10 @@ def purge_demo(db: Session) -> dict[str, int]:
     for job in db.scalars(select(ImportJob).where(ImportJob.id.in_(ids))):
         job.status, job.stage, job.finished_at = "purged", f"Демо-данные удалены {now:%d.%m.%Y %H:%M} UTC", job.finished_at or now
     # demo milk restrictions and lactations go away with their animals (FK ON DELETE CASCADE)
+    # Models trained on synthetic demo data must never keep serving real farm data.
+    from app.models import MLModel
+
+    retired = db.execute(update(MLModel).where(MLModel.data_origin.in_(["synthetic_demo", "mixed"]), MLModel.status.in_(["deployed", "ready"]))
+                         .values(status="archived")).rowcount or 0
     db.flush()
-    return {"animals": n_animals, "events": events, "jobs": len(ids)}
+    return {"animals": n_animals, "events": events, "jobs": len(ids), "ml_models_retired": retired}

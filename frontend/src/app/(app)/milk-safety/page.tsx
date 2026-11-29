@@ -31,11 +31,16 @@ function Inner() {
         title="Безопасность молока"
         description="Подтверждённые ветврачом ограничения на сдачу молока после лечения. Срок никогда не рассчитывается автоматически по диагнозу или неуказанному препарату — только по инструкции к применённому препарату."
         actions={
-          canWrite && (
-            <button className="btn btn-primary" onClick={() => setCreate(true)}>
-              <Plus size={15} /> Ограничение
-            </button>
-          )
+          <>
+            <Link href="/milk-safety/today" className="btn btn-contrast">
+              Список на сегодня
+            </Link>
+            {canWrite && (
+              <button className="btn btn-primary" onClick={() => setCreate(true)}>
+                <Plus size={15} /> Ограничение
+              </button>
+            )}
+          </>
         }
       />
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -18,14 +18,24 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import get_db
-from app.models import User
+from app.models import AuditLog, User
 from app.services.audit import audit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 REFRESH_COOKIE = "boviid_refresh"
 
-# naive in-memory brute-force throttle (per username+ip)
-_failures: dict[str, list[float]] = {}
+# Brute-force throttle. Failed logins are already written to the audit log, so the counter lives in PostgreSQL
+# and is shared by every API process/replica (an in-memory dict would only protect one worker).
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_MAX_FAILURES = 8
+
+
+def _recent_failures(db: Session, username: str, ip: str | None) -> int:
+    since = datetime.now(UTC) - timedelta(seconds=LOGIN_WINDOW_SECONDS)
+    stmt = select(func.count(AuditLog.id)).where(AuditLog.action == "auth.login_failed", AuditLog.created_at >= since,
+                                                 AuditLog.meta["username"].as_string() == username[:64])
+    stmt = stmt.where(AuditLog.ip == ip) if ip else stmt.where(AuditLog.ip.is_(None))
+    return db.scalar(stmt) or 0
 
 
 class LoginIn(BaseModel):
@@ -50,18 +60,15 @@ def _set_refresh(resp: Response, token: str) -> None:
 
 @router.post("/login", summary="Вход по логину и паролю")
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    key = f"{body.username.lower()}|{client_ip(request)}"
-    now = datetime.now(UTC).timestamp()
-    recent = [t for t in _failures.get(key, []) if now - t < 300]
-    if len(recent) >= 8:
+    uname = body.username.strip().lower()
+    ip = client_ip(request)
+    if _recent_failures(db, uname, ip) >= LOGIN_MAX_FAILURES:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Слишком много попыток входа. Повторите через несколько минут.")
-    user = db.scalar(select(User).where(User.username == body.username.strip().lower()))
+    user = db.scalar(select(User).where(User.username == uname))
     if not user or not user.is_active or not verify_password(body.password, user.password_hash):
-        _failures[key] = recent + [now]
-        audit(db, None, "auth.login_failed", "user", None, {"username": body.username[:64]}, client_ip(request))
+        audit(db, None, "auth.login_failed", "user", None, {"username": uname[:64]}, ip)
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
-    _failures.pop(key, None)
     user.last_login_at = datetime.now(UTC)
     audit(db, user, "auth.login", "user", user.id, None, client_ip(request))
     db.commit()

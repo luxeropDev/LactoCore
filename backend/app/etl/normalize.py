@@ -224,7 +224,8 @@ STATUSES = {
     "dead": [r"\bпогиб", r"\bпала\b", r"\bпал\b", r"\bпадеж", r"\bсдох"],
     "departed": [r"\bвыбыл", r"\bвыбыт"],
 }
-STATUS_LABELS = {"active": "В стаде", "departed": "Выбыла", "sold": "Продана", "culled": "Выбракована", "dead": "Погибла"}
+STATUS_LABELS = {"active": "В стаде", "departed": "Выбыла", "sold": "Продана", "culled": "Выбракована", "dead": "Погибла",
+                 "merged": "Объединена (дубликат)"}
 
 DEPARTURE_TYPES = {
     "sold": ["продаж", "продан", "реализ", "на племя"],

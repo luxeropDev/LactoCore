@@ -18,7 +18,10 @@ from app.api.routes import (
     herd,
     identity,
     imports,
+    merge,
     misc,
+    ml,
+    tasks,
 )
 from app.core.config import get_settings
 from app.db.session import engine
@@ -32,6 +35,13 @@ if _problems:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     recover_interrupted_imports()
+    try:
+        from app.services import jobs
+
+        jobs.recover_stale()
+        jobs.start_workers()  # DB-backed queue: safe with several uvicorn workers / replicas
+    except Exception:
+        logging.getLogger("lactocore").exception("job workers not started")
     yield
 
 
@@ -63,7 +73,7 @@ def recover_interrupted_imports() -> None:
 app = FastAPI(
     lifespan=lifespan,
     title="LactoCore API",
-    version="1.0.0",
+    version="2.0.0",
     description="Цифровой паспорт КРС: реестр, история событий, импорт Excel, контроль качества данных, аналитика и безопасный ИИ-ассистент.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -95,8 +105,8 @@ async def unhandled(_: Request, exc: Exception):
     return JSONResponse({"error": {"status": 500, "message": "Внутренняя ошибка сервера"}, "detail": "Внутренняя ошибка сервера"}, status_code=500)
 
 
-for r in (auth.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, identity.router, imports.router,
-          misc.reports, misc.ai, misc.audit_router, misc.settings_router, misc.public):
+for r in (auth.router, merge.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, identity.router,
+          imports.router, ml.router, ml.jobs_router, tasks.router, misc.reports, misc.ai, misc.audit_router, misc.settings_router, misc.public):
     app.include_router(r)
 
 

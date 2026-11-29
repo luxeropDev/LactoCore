@@ -11,6 +11,7 @@ import {
   Search,
   Sparkles,
   Sun,
+  SunMoon,
   TableProperties,
   X,
 } from "lucide-react";
@@ -21,33 +22,11 @@ import { useApi } from "@/hooks/useApi";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cx, plural } from "@/lib/format";
+import { useTheme } from "@/lib/theme";
 import type { RegistryRow } from "@/lib/types";
 import { StatusPill } from "../ui/Badges";
 import { Brand } from "./Brand";
 import { NAV } from "./nav";
-
-type Theme = "light" | "dark" | "system";
-
-function useTheme() {
-  const [theme, setTheme] = useState<Theme>("dark");
-  useEffect(() => {
-    try {
-      setTheme(((localStorage.getItem("boviid-theme") as Theme | null) || "dark") as Theme);
-    } catch {
-      /* storage unavailable */
-    }
-  }, []);
-  const apply = (t: Theme) => {
-    setTheme(t);
-    document.documentElement.setAttribute("data-theme", t);
-    try {
-      localStorage.setItem("boviid-theme", t);
-    } catch {
-      /* ignore */
-    }
-  };
-  return { theme, apply };
-}
 
 function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void }) {
   const path = usePathname();
@@ -293,6 +272,17 @@ function QuickActions() {
   );
 }
 
+function ThemeToggle() {
+  const { theme, apply } = useTheme();
+  const next = theme === "dark" ? "light" : theme === "light" ? "system" : "dark";
+  const label = theme === "dark" ? "Тёмная тема" : theme === "light" ? "Светлая тема" : "Тема как в системе";
+  return (
+    <button className="btn btn-ghost btn-icon" onClick={() => apply(next)} aria-label={`${label}. Переключить`} title={`${label} — нажмите, чтобы переключить`}>
+      {theme === "dark" ? <Moon size={17} /> : theme === "light" ? <Sun size={17} /> : <SunMoon size={17} />}
+    </button>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useAuth();
   const router = useRouter();
@@ -433,6 +423,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </span>
               )}
               <QuickActions />
+              <ThemeToggle />
               <Notifications />
               <UserMenu />
             </div>

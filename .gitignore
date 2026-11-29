@@ -10,3 +10,5 @@ backend/data/imports/
 backend/data/demo/
 data/*.xlsx
 .claude/settings.local.json
+backups/
+backend/data/ml/

@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useRef, useState } from "react";
 import { CalvingDialog, InseminationDialog, MilkDialog, MovementDialog, VetDialog } from "@/components/forms/EventForms";
 import { EditAnimalDialog } from "@/components/passport/EditAnimal";
-import { CalvingsTab, DocumentsTab, HealthTab, HistoryTab, MovementsTab, OverviewTab, PedigreeTab, ProductivityTab, ReproductionTab } from "@/components/passport/PassportTabs";
+import { GenealogyTab } from "@/components/passport/Genealogy";
+import { MLTab } from "@/components/passport/MLTab";
+import { CalvingsTab, DocumentsTab, HealthTab, HistoryTab, MovementsTab, OverviewTab, ProductivityTab, ReproductionTab } from "@/components/passport/PassportTabs";
 import { InzhBadge, Pill, StatusPill } from "@/components/ui/Badges";
 import { ErrorState, Skeleton } from "@/components/ui/States";
 import { Tabs } from "@/components/ui/Tabs";
@@ -17,7 +19,7 @@ import { useAuth } from "@/lib/auth";
 import { fmtDate } from "@/lib/format";
 import type { Passport } from "@/components/passport/types";
 
-type Tab = "overview" | "history" | "reproduction" | "calvings" | "productivity" | "health" | "movements" | "pedigree" | "documents";
+type Tab = "overview" | "history" | "reproduction" | "calvings" | "productivity" | "health" | "movements" | "pedigree" | "ml" | "documents";
 
 function Meta({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -125,6 +127,7 @@ function PassportInner({ id }: { id: string }) {
           </div>
           <div className="flex shrink-0 flex-row items-start gap-4 lg:flex-col lg:items-end">
             <button onClick={() => setTab("documents")} className="rounded-2xl bg-white p-2 ring-1 ring-line transition-opacity hover:opacity-90" title="QR-код паспорта (белый фон нужен для сканирования)">
+              {/* eslint-disable-next-line @next/next/no-img-element -- QR is an in-memory blob URL from an authenticated request; next/image cannot optimise it */}
               {qr ? <img src={qr} alt="QR-код паспорта" className="size-[104px]" /> : <div className="skeleton size-[104px]" />}
             </button>
             <div className="flex flex-wrap gap-2 lg:justify-end">
@@ -189,7 +192,8 @@ function PassportInner({ id }: { id: string }) {
           { value: "productivity", label: "Продуктивность", count: p.counts.milk_tests, hidden: !can("productivity:read") || p.sex === "M" },
           { value: "health", label: "Здоровье", count: p.counts.vet_records },
           { value: "movements", label: "Перемещения", count: p.counts.movements },
-          { value: "pedigree", label: "Родословная", hidden: !can("pedigree:read") },
+          { value: "pedigree", label: "Генеалогия", hidden: !can("pedigree:read") },
+          { value: "ml", label: "ML-анализ", hidden: !can("ml:read") || p.sex === "M" },
           { value: "documents", label: "Документы" },
         ]}
       />
@@ -201,7 +205,8 @@ function PassportInner({ id }: { id: string }) {
         {tab === "productivity" && <ProductivityTab id={id} canWrite={active && can("productivity:write")} onAdd={() => setDialog("milk")} />}
         {tab === "health" && <HealthTab p={p} onChanged={refresh} />}
         {tab === "movements" && <MovementsTab id={id} canWrite={active && can("movements:write")} onAdd={() => setDialog("move")} />}
-        {tab === "pedigree" && <PedigreeTab id={id} />}
+        {tab === "pedigree" && <GenealogyTab id={id} />}
+        {tab === "ml" && <MLTab id={id} />}
         {tab === "documents" && <DocumentsTab p={p} qr={qr} />}
       </div>
 

@@ -207,12 +207,20 @@ def resolve(entity_type: str, entity_id: int, body: ResolveIn, request: Request,
         affected = [x for x in {old_animal, o.animal_id} if x]
         if affected:
             rebuild_lactations(db, affected)
+    if o.resolution_status == "manual":
+        from app.models import Anomaly
+
+        fp = f"UNRESOLVED:{entity_type}:{o.id}"
+        an = db.scalar(select(Anomaly).where(Anomaly.fingerprint == fp, Anomaly.status.in_(["open", "reviewed"])))
+        if an:
+            an.status, an.resolved_by_id, an.resolved_by_name, an.resolved_at = "resolved", current.id, current.name, datetime.now(UTC)
+            an.resolution_note = f"Событие сопоставлено вручную: {body.note}"
     audit(db, current, "identity.resolve", entity_type, o.id,
           {"action": body.action, "animal_id": [old_animal, o.animal_id], "status": [old_status, o.resolution_status], "note": body.note, **side},
           client_ip(request))
     db.commit()
     from app.api.routes.events import recheck_quality
 
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, old_animal, o.animal_id)
     animals = {o.animal_id: db.get(Animal, o.animal_id)} if o.animal_id else {}
     return _item(entity_type, o, animals)

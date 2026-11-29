@@ -23,7 +23,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Spark, TrendChart } from "@/components/charts/Charts";
 import { RestrictionDialog, UltrasoundDialog } from "@/components/forms/EventForms";
-import { Pill, SeverityDot, SeverityPill, StatusPill } from "@/components/ui/Badges";
+import { Pill, SeverityDot, SeverityPill } from "@/components/ui/Badges";
 import { DataTable, type Col } from "@/components/ui/DataTable";
 import { Empty, ErrorState, Seg, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
@@ -31,7 +31,7 @@ import { useApi } from "@/hooks/useApi";
 import { download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cx, fmtDate, fmtNum } from "@/lib/format";
-import type { AnimalBrief, Calving, Departure, Insemination, Milk, Movement, Restriction, TimelineEvent, VetEvent, VetRecord } from "@/lib/types";
+import type { Calving, Departure, Insemination, Milk, Movement, Restriction, TimelineEvent, VetEvent, VetRecord } from "@/lib/types";
 import type { Passport } from "./types";
 
 function Card({ title, action, children, className }: { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
@@ -697,112 +697,7 @@ export function MovementsTab({ id, canWrite, onAdd }: { id: string; canWrite: bo
   );
 }
 
-// =========================================================================== pedigree
-type PNode =
-  | { kind: "animal"; id: number; name: string | null; inzh: string | null; inventory_number: string | null; birth_date: string | null; breed: string | null; status: string; status_label: string; mother: PNode | null; father: PNode | null }
-  | { kind: "bull"; id: number; name: string; country: string | null }
-  | { kind: "unknown"; ref: string | null };
-type Ped = { tree: PNode; offspring: AnimalBrief[]; completeness: { known: number; of: number }; inbreeding: { risk: string | null; note: string }; origin: { label: string | null; country: string | null; foreign_id: string | null; arrival_date: string | null } };
-
-function NodeCard({ n, role, self }: { n: PNode | null; role: string; self?: boolean }) {
-  if (!n || n.kind === "unknown")
-    return (
-      <div className="rounded-xl border border-dashed border-line-strong px-3 py-2.5">
-        <div className="text-[11px] text-ink-3">{role}</div>
-        <div className="text-[13px] text-ink-3">{n?.ref ? `«${n.ref}» — не найден в реестре` : "Не установлен"}</div>
-      </div>
-    );
-  if (n.kind === "bull")
-    return (
-      <div className="rounded-xl border border-line bg-surface px-3 py-2.5">
-        <div className="text-[11px] text-ink-3">{role} · бык-производитель</div>
-        <div className="text-[13.5px] font-medium">{n.name}</div>
-        {n.country && <div className="text-[11.5px] text-ink-3">{n.country}</div>}
-      </div>
-    );
-  const body = (
-    <>
-      <div className="text-[11px] text-ink-3">{role}</div>
-      <div className="text-[13.5px] font-medium">{n.name || "без клички"}</div>
-      <div className="tnum text-[11.5px] text-ink-3">
-        № {n.inventory_number} · {fmtDate(n.birth_date)}
-      </div>
-    </>
-  );
-  return self ? (
-    <div className="rounded-xl border border-accent/40 bg-accent-soft px-3 py-2.5">{body}</div>
-  ) : (
-    <Link href={`/animals/${n.id}`} className="block rounded-xl border border-line bg-surface px-3 py-2.5 transition-shadow hover:shadow-md">
-      {body}
-    </Link>
-  );
-}
-
-export function PedigreeTab({ id }: { id: string }) {
-  const { data, error, reload } = useApi<Ped>(`/api/animals/${id}/pedigree`);
-  if (error) return <ErrorState error={error} retry={reload} />;
-  if (!data) return <Skeleton className="h-[320px]" />;
-  const t = data.tree as Extract<PNode, { kind: "animal" }>;
-  const m = t.mother?.kind === "animal" ? t.mother : null;
-  return (
-    <div className="space-y-4">
-      <div className="card card-pad overflow-x-auto">
-        <div className="grid min-w-[720px] grid-cols-3 items-center gap-6">
-          <NodeCard n={t} role="Животное" self />
-          <div className="space-y-10">
-            <NodeCard n={t.mother} role="Мать" />
-            <NodeCard n={t.father} role="Отец" />
-          </div>
-          <div className="space-y-3">
-            <NodeCard n={m?.mother ?? null} role="Мать матери" />
-            <NodeCard n={m?.father ?? null} role="Отец матери" />
-            <div className="rounded-xl border border-dashed border-line-strong px-3 py-2.5 text-[12.5px] text-ink-3">Предки отца не ведутся в справочнике быков</div>
-          </div>
-        </div>
-      </div>
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card title="Полнота родословной">
-          <div className="tnum text-[24px] font-semibold">
-            {data.completeness.known} <span className="text-[14px] font-normal text-ink-3">из {data.completeness.of} ближайших предков</span>
-          </div>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-sunken">
-            <div className="h-full rounded-full bg-accent" style={{ width: `${(100 * data.completeness.known) / data.completeness.of}%` }} />
-          </div>
-        </Card>
-        <Card title="Инбридинг">
-          <div className={cx("text-[13px]", data.inbreeding.risk ? "text-warn" : "text-ink-2")}>{data.inbreeding.note}</div>
-        </Card>
-        <Card title="Происхождение">
-          <div className="text-[13px] text-ink-2">
-            {data.origin.label || "—"}
-            {data.origin.country ? ` · ${data.origin.country}` : ""}
-            {data.origin.foreign_id ? ` · ${data.origin.foreign_id}` : ""}
-            {data.origin.arrival_date ? ` · поступление ${fmtDate(data.origin.arrival_date)}` : ""}
-          </div>
-        </Card>
-      </div>
-      <Card title={`Потомство в реестре (${data.offspring.length})`}>
-        {data.offspring.length === 0 ? (
-          <div className="text-[13px] text-ink-3">Потомков в реестре нет (бычки, проданные без регистрации, могут отсутствовать)</div>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {data.offspring.map((o) => (
-              <Link key={o.id} href={`/animals/${o.id}`} className="flex items-center justify-between rounded-xl border border-line px-3 py-2.5 hover:shadow-md">
-                <span>
-                  <span className="text-[13.5px] font-medium">{o.name || "без клички"}</span>
-                  <span className="tnum block text-[12px] text-ink-3">
-                    № {o.inventory_number} · {fmtDate(o.birth_date)}
-                  </span>
-                </span>
-                <StatusPill status={o.status} />
-              </Link>
-            ))}
-          </div>
-        )}
-      </Card>
-    </div>
-  );
-}
+// Genealogy lives in ./Genealogy.tsx (deeper ancestry, descendants, completeness by generation).
 
 // =========================================================================== documents
 type Docs = { origin: Record<string, string | null>; veterinary: { records: number; last: string | null; categories: string[] }; history: Record<string, number | string | null>; verify_url: string; can_view_vet: boolean };
@@ -814,6 +709,7 @@ export function DocumentsTab({ p, qr }: { p: Passport; qr: string | null }) {
     <div className="grid gap-4 lg:grid-cols-12">
       <div className="card card-pad lg:col-span-4">
         <h3 className="section-title">QR-код паспорта</h3>
+        {/* eslint-disable-next-line @next/next/no-img-element -- QR is an in-memory blob URL from an authenticated request; next/image cannot optimise it */}
         <div className="mt-4 flex justify-center rounded-2xl border border-line bg-white p-4">{qr ? <img src={qr} alt="QR" className="size-48" /> : <div className="skeleton size-48" />}</div>
         <p className="mt-3 text-[12.5px] text-ink-2">Ведёт на публичную страницу проверки с ограниченными данными (маскированный ИНЖ, порода, год рождения, статус). Ветеринарные сведения и сотрудники не раскрываются.</p>
         <div className="mt-3 flex gap-2">

@@ -101,7 +101,8 @@ class Animal(Base, SourceMixin):
     current_group_id: Mapped[int | None] = mapped_column(ForeignKey("technological_groups.id"), index=True)
     group_raw: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="active", index=True)
-    # active | departed | sold | culled | dead
+    # active | departed | sold | culled | dead | merged
+    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("animals.id", ondelete="SET NULL"), index=True)
     status_raw: Mapped[str | None] = mapped_column(String(64))
     departure_date: Mapped[date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
@@ -111,7 +112,7 @@ class Animal(Base, SourceMixin):
     breed = relationship("Breed", lazy="joined")
     group = relationship("TechGroup", lazy="joined")
     father = relationship("Bull", lazy="joined")
-    mother = relationship("Animal", remote_side="Animal.id", lazy="select")
+    mother = relationship("Animal", remote_side="Animal.id", foreign_keys=[mother_id], lazy="select")
     identifiers = relationship("AnimalIdentifier", back_populates="animal", lazy="selectin")
 
 

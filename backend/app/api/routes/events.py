@@ -39,11 +39,23 @@ from app.services.audit import audit
 router = APIRouter(tags=["journals"])
 
 
-def recheck_quality() -> None:
+def recheck_quality(*animal_ids: int | None) -> None:
+    """Incremental re-check after a form: only the affected animals (and records sharing their identifiers).
+
+    A full-herd scan is a separate operation (import, «Перепроверить», scheduled ``quality.rescan`` job).
+    """
+    ids = [i for i in animal_ids if i]
+    if not ids:
+        return
     db = SessionLocal()
     try:
-        detect_anomalies(db)
+        detect_anomalies(db, animal_ids=ids)
         db.commit()
+    except Exception:
+        db.rollback()
+        import logging
+
+        logging.getLogger("lactocore").exception("incremental quality check failed for %s", ids)
     finally:
         db.close()
 
@@ -141,9 +153,10 @@ class InseminationIn(BaseModel):
     technician: str | None = Field(None, max_length=128)
     heat_detection: str | None = Field(None, max_length=64)
     notes: str | None = None
+    acknowledge_relationship: bool = Field(False, description="Подтверждаю осеменение несмотря на предупреждение о родстве")
 
 
-@router.post("/api/reproduction", status_code=201, summary="Зарегистрировать осеменение")
+@router.post("/api/reproduction", status_code=201, summary="Зарегистрировать осеменение (с проверкой родства)")
 def create_insemination(body: InseminationIn, request: Request, bg: BackgroundTasks, db: Session = Depends(get_db),
                         current: CurrentUser = Depends(require(P.REPRO_WRITE))):
     a = _active_animal(db, body.animal_id, female=True)
@@ -151,15 +164,25 @@ def create_insemination(body: InseminationIn, request: Request, bg: BackgroundTa
     bull = db.get(Bull, body.bull_id) if body.bull_id else None
     if body.bull_id and not bull:
         raise HTTPException(422, "Бык не найден в справочнике")
+    rel = None
+    if bull:
+        from app.services.genealogy import relationship_check
+
+        rel = relationship_check(db, a, bull)
+        if rel["level"] == "warning" and not body.acknowledge_relationship:
+            # not a hard ban (farm rules decide) — but never silently: the user must confirm having seen it
+            raise HTTPException(409, {"code": "RELATIONSHIP_WARNING", "message": rel["message"], "check": rel})
     ins = Insemination(animal_id=a.id, event_date=body.date, bull_id=body.bull_id, bull_raw=bull.display_name if bull else None,
                        semen_type=body.semen_type, technician=body.technician or current.name, heat_detection=body.heat_detection,
                        notes=body.notes, resolution_status="manual", resolution_confidence=1.0, inventory_raw=a.inventory_number, created_by_id=current.id)
     db.add(ins)
     db.flush()
-    audit(db, current, "insemination.create", "insemination", ins.id, {"animal_id": a.id, "date": body.date.isoformat()}, client_ip(request))
+    audit(db, current, "insemination.create", "insemination", ins.id,
+          {"animal_id": a.id, "date": body.date.isoformat(), "relationship": rel["level"] if rel else None,
+           "offspring_inbreeding": rel["offspring_inbreeding"] if rel else None, "acknowledged": body.acknowledge_relationship}, client_ip(request))
     db.commit()
-    bg.add_task(recheck_quality)
-    return S.insemination(ins)
+    bg.add_task(recheck_quality, a.id)
+    return {**S.insemination(ins), "relationship_check": rel}
 
 
 class UltrasoundIn(BaseModel):
@@ -184,7 +207,7 @@ def add_ultrasound(insemination_id: int, body: UltrasoundIn, request: Request, b
     audit(db, current, "ultrasound.create", "insemination", ins.id, {"result": body.result}, client_ip(request))
     db.commit()
     db.refresh(ins)
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, ins.animal_id)
     return S.insemination(ins)
 
 
@@ -266,7 +289,7 @@ def create_calving(body: CalvingIn, request: Request, bg: BackgroundTasks, db: S
     rebuild_lactations(db, [a.id])
     audit(db, current, "calving.create", "calving", c.id, {"animal_id": a.id, "calves": len(body.calves), "registered_calves": created}, client_ip(request))
     db.commit()
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, a.id, *created)
     return S.calving(c)
 
 
@@ -313,7 +336,8 @@ class MilkIn(BaseModel):
 
 
 @router.post("/api/productivity", status_code=201, summary="Внести контрольную дойку")
-def create_milk(body: MilkIn, request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.MILK_WRITE))):
+def create_milk(body: MilkIn, request: Request, bg: BackgroundTasks, db: Session = Depends(get_db),
+                current: CurrentUser = Depends(require(P.MILK_WRITE))):
     a = _active_animal(db, body.animal_id, female=True)
     _check_date(a, body.date)
     if db.scalar(select(MilkMeasurement.id).where(MilkMeasurement.animal_id == a.id, MilkMeasurement.event_date == body.date)):
@@ -325,7 +349,13 @@ def create_milk(body: MilkIn, request: Request, db: Session = Depends(get_db), c
     db.flush()
     rebuild_lactations(db, [a.id])
     audit(db, current, "milk.create", "milk", m.id, {"animal_id": a.id}, client_ip(request))
+    from app.api.routes.ml import schedule_animal_inference
+    from app.services import jobs
+
+    schedule_animal_inference(db, a.id, current)
     db.commit()
+    jobs.notify()
+    bg.add_task(recheck_quality, a.id)
     active = [r for r in db.scalars(select(MilkRestriction).where(MilkRestriction.animal_id == a.id)) if S.restriction_covers(r, body.date)]
     out = S.milk(m)
     if active:
@@ -350,6 +380,23 @@ def list_vet(date_from: date | None = None, date_to: date | None = None, q: str 
     return _page([{**S.vet_record(r), "animal": animals.get(r.animal_id)} for r in rows], total, page, page_size)
 
 
+class VetRestrictionIn(BaseModel):
+    """Milk withdrawal decided together with the treatment (one transaction)."""
+
+    end_date: date | None = Field(None, description="Только если срок выведения подтверждён инструкцией/наставлением")
+    open_ended: bool = Field(False, description="Срок неизвестен — ограничение действует до снятия ветврачом")
+    basis: str = Field(min_length=5, max_length=1000, description="Основание: инструкция к препарату, номер, срок выведения")
+    medication_id: int | None = Field(None, description="Запись справочника препаратов, на которую опирается срок")
+
+    @model_validator(mode="after")
+    def _mode(self):
+        if not self.open_ended and not self.end_date:
+            raise ValueError("Укажите подтверждённую дату окончания ограничения или отметьте «срок неизвестен»")
+        if self.open_ended and self.end_date:
+            raise ValueError("Для ограничения без срока дата окончания не указывается")
+        return self
+
+
 class VetIn(BaseModel):
     animal_id: int
     date: date
@@ -361,12 +408,35 @@ class VetIn(BaseModel):
     outcome: str | None = Field(None, max_length=64)
     notes: str | None = None
     move_to_hospital: bool = False
+    restriction: VetRestrictionIn | None = None
+    restriction_not_required: str | None = Field(None, min_length=3, max_length=500,
+                                                 description="Почему ограничение на молоко не требуется (если препарат указан)")
+
+    @model_validator(mode="after")
+    def _restriction_decision(self):
+        if self.restriction and self.restriction_not_required:
+            raise ValueError("Выберите одно: установить ограничение или указать, почему оно не требуется")
+        if self.restriction and self.restriction.end_date and self.restriction.end_date < self.date:
+            raise ValueError("Дата окончания ограничения раньше даты лечения")
+        return self
 
 
-@router.post("/api/veterinary", status_code=201, summary="Зарегистрировать заболевание/лечение (только ветврач)")
+@router.post("/api/veterinary", status_code=201, summary="Зарегистрировать заболевание/лечение и решение по молоку (только ветврач)")
 def create_vet(body: VetIn, request: Request, bg: BackgroundTasks, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.VET_WRITE))):
     a = _active_animal(db, body.animal_id)
     _check_date(a, body.date)
+    if body.medication and not body.restriction and not body.restriction_not_required:
+        # The treatment and the milk decision are one workflow: a medication without a decision is not accepted.
+        raise HTTPException(422, "Указан препарат: установите ограничение на молоко или укажите, почему оно не требуется")
+    if body.restriction and not current.has(P.RESTRICTIONS_WRITE):
+        raise HTTPException(403, "Недостаточно прав для установки ограничения на молоко")
+    med_ref = None
+    if body.restriction and body.restriction.medication_id:
+        from app.models import Medication
+
+        med_ref = db.get(Medication, body.restriction.medication_id)
+        if not med_ref:
+            raise HTTPException(422, "Препарат не найден в справочнике")
     v = VeterinaryRecord(animal_id=a.id, event_date=body.date, diagnosis=body.diagnosis, diagnosis_category=diagnosis_category(body.diagnosis),
                          treatment=body.treatment, medication=body.medication, dose=body.dose, duration_days=body.duration_days,
                          end_date=body.date + timedelta(days=body.duration_days - 1) if body.duration_days else None,
@@ -381,10 +451,32 @@ def create_vet(body: VetIn, request: Request, bg: BackgroundTasks, db: Session =
                                  resolution_confidence=1.0, inventory_raw=a.inventory_number, created_by_id=current.id))
             a.current_group_id = hosp
     db.flush()
-    audit(db, current, "vet_record.create", "vet_record", v.id, {"animal_id": a.id, "diagnosis": body.diagnosis}, client_ip(request))
-    db.commit()
-    bg.add_task(recheck_quality)
-    return S.vet_record(v)
+    restriction = None
+    if body.restriction:
+        r = body.restriction
+        now = datetime.now(UTC).isoformat()
+        source = {"vet_record_id": v.id, "medication_ref": {"id": med_ref.id, "name": med_ref.name, "withdrawal_days": med_ref.milk_withdrawal_days,
+                                                           "source": med_ref.source, "verified": med_ref.verified} if med_ref else None}
+        restriction = MilkRestriction(animal_id=a.id, vet_record_id=v.id, medication=body.medication or body.treatment or body.diagnosis,
+                                      start_date=body.date, end_date=r.end_date, basis=r.basis, status="active", created_by_id=current.id,
+                                      created_by_name=current.name,
+                                      history=[{"at": now, "by": current.name, "action": "Установлено при регистрации лечения",
+                                                "end_date": r.end_date.isoformat() if r.end_date else None,
+                                                "open_ended": r.open_ended, "source": source}])
+        db.add(restriction)
+        db.flush()
+    audit(db, current, "vet_record.create", "vet_record", v.id,
+          {"animal_id": a.id, "diagnosis": body.diagnosis, "restriction_id": restriction.id if restriction else None,
+           "restriction_not_required": body.restriction_not_required}, client_ip(request))
+    if restriction:
+        audit(db, current, "restriction.create", "restriction", restriction.id,
+              {"animal_id": a.id, "medication": restriction.medication, "vet_record_id": v.id, "open_ended": body.restriction.open_ended},
+              client_ip(request))
+    db.commit()  # treatment, movement and restriction are committed together or not at all
+    bg.add_task(recheck_quality, a.id)
+    out = S.vet_record(v)
+    out["restriction"] = S.restriction(restriction) if restriction else None
+    return out
 
 
 class VetPatch(BaseModel):
@@ -414,7 +506,7 @@ def update_vet(record_id: int, body: VetPatch, request: Request, bg: BackgroundT
         v.end_date = v.event_date + timedelta(days=v.duration_days - 1)
     audit(db, current, "vet_record.update", "vet_record", v.id, {"changes": changes}, client_ip(request))
     db.commit()
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, v.animal_id)
     return S.vet_record(v)
 
 
@@ -522,7 +614,7 @@ def create_movement(body: MovementIn, request: Request, bg: BackgroundTasks, db:
     db.flush()
     audit(db, current, "movement.create", "movement", m.id, {"animal_id": a.id, "to_group_id": body.to_group_id}, client_ip(request))
     db.commit()
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, a.id)
     return S.movement(m)
 
 
@@ -572,7 +664,7 @@ def create_departure(body: DepartureIn, request: Request, bg: BackgroundTasks, d
     db.flush()
     audit(db, current, "departure.create", "departure", dep.id, {"animal_id": a.id, "status": [old_status, body.type]}, client_ip(request))
     db.commit()
-    bg.add_task(recheck_quality)
+    bg.add_task(recheck_quality, a.id)
     return S.departure(dep)
 
 
@@ -660,4 +752,84 @@ def restriction_action(restriction_id: int, body: RestrictionAction, request: Re
     db.commit()
     return S.restriction(r)
 
+
+@router.get("/api/milk-safety/today", summary="Кого сегодня нельзя доить в общий танк (мобильный список)")
+def restrictions_today(q: str | None = None, group_id: int | None = None, db: Session = Depends(get_db),
+                       _: CurrentUser = Depends(require(P.RESTRICTIONS_READ))):
+    """Every restriction that is not formally closed by a veterinarian.
+
+    An expired period is still listed (as «срок истёк — ожидает снятия»): milk goes back to the tank only after a
+    veterinarian lifts the restriction, never automatically.
+    """
+    today = farm_today()
+    stmt = select(MilkRestriction, Animal).join(Animal, Animal.id == MilkRestriction.animal_id).where(
+        MilkRestriction.status == "active", MilkRestriction.start_date <= today, Animal.status == "active")
+    if group_id:
+        stmt = stmt.where(Animal.current_group_id == group_id)
+    if q:
+        stmt = stmt.where(or_(Animal.inventory_number == q.strip(), Animal.name.ilike(f"%{q.strip()}%"), Animal.inzh.ilike(f"%{q.strip()}%")))
+    rows = db.execute(stmt.order_by(Animal.current_group_id, Animal.inventory_number)).all()
+    items = [{**S.restriction(r), "animal": S.animal_brief(a)} for r, a in rows]
+    groups: dict[str, int] = {}
+    for i in items:
+        g = (i["animal"] or {}).get("group") or "Без группы"
+        groups[g] = groups.get(g, 0) + 1
+    return {"today": today.isoformat(), "items": items, "total": len(items), "by_group": groups,
+            "animals": len({i["animal_id"] for i in items}),
+            "expired_awaiting_lift": sum(1 for i in items if i["effective_status"] == "expired")}
+
+
+@router.get("/api/animals/{animal_id}/restrictions", summary="История ограничений на молоко животного")
+def animal_restrictions(animal_id: int, db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.RESTRICTIONS_READ))):
+    rows = db.scalars(select(MilkRestriction).where(MilkRestriction.animal_id == animal_id).order_by(MilkRestriction.start_date.desc())).all()
+    return {"items": [S.restriction(r) for r in rows]}
+
+
+# --------------------------------------------------------------------------- medication reference
+
+class MedicationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=255)
+    active_substance: str | None = Field(None, max_length=255)
+    milk_withdrawal_days: int | None = Field(None, ge=0, le=365)
+    source: str | None = Field(None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _source(self):
+        if self.milk_withdrawal_days is not None and not (self.source and len(self.source.strip()) >= 5):
+            raise ValueError("Срок выведения указывается только вместе с источником (инструкция, номер регистрации)")
+        return self
+
+
+def _med(m) -> dict:
+    return {"id": m.id, "name": m.name, "active_substance": m.active_substance, "milk_withdrawal_days": m.milk_withdrawal_days,
+            "source": m.source, "verified": m.verified, "verified_by": m.verified_by,
+            "updated_at": m.updated_at.isoformat() if m.updated_at else None}
+
+
+@router.get("/api/medications", summary="Справочник препаратов хозяйства (сроки выведения — только из подтверждённого источника)")
+def list_medications(q: str | None = None, db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.RESTRICTIONS_READ))):
+    from app.models import Medication
+
+    stmt = select(Medication)
+    if q:
+        stmt = stmt.where(Medication.name.ilike(f"%{q.strip()}%"))
+    return {"items": [_med(m) for m in db.scalars(stmt.order_by(Medication.name).limit(200))]}
+
+
+@router.post("/api/medications", status_code=201, summary="Добавить/обновить препарат (ветврач)")
+def upsert_medication(body: MedicationIn, request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.RESTRICTIONS_WRITE))):
+    from app.models import Medication
+
+    m = db.scalar(select(Medication).where(func.lower(Medication.name) == body.name.strip().lower()))
+    before = _med(m) if m else None
+    if not m:
+        m = Medication(name=body.name.strip())
+        db.add(m)
+    m.active_substance, m.milk_withdrawal_days, m.source = body.active_substance, body.milk_withdrawal_days, body.source
+    m.verified = body.milk_withdrawal_days is not None
+    m.verified_by = current.name if m.verified else None
+    db.flush()
+    audit(db, current, "medication.upsert", "medication", m.id, {"before": before, "after": body.model_dump()}, client_ip(request))
+    db.commit()
+    return _med(m)
 

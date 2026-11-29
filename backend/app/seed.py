@@ -149,6 +149,14 @@ def main(argv: list[str] | None = None) -> None:
             import_file(db, s.demo_workbook_path, is_demo=True)
             seed_demo_restrictions(db)
             db.commit()
+        if s.ml_train_on_start:
+            from app.models import MilkMeasurement, MLModel
+            from app.services import jobs
+
+            if not db.scalar(select(func.count(MLModel.id))) and db.scalar(select(func.count(MilkMeasurement.id))):
+                j = jobs.enqueue(db, "ml.train", {"deploy_if_passed": True, "reason": "first start"}, None, dedupe_key="ml.train")
+                db.commit()
+                log.info("queued initial ML training job %s (runs in the background worker)", j.id)
         if s.demo_users_enabled:
             log.info("seed complete; DEMO users enabled: %s (password documented in README)", ", ".join(u[0] for u in DEMO_USERS))
         else:

@@ -10,7 +10,8 @@ import { useToast } from "@/components/ui/Toast";
 import { useApi } from "@/hooks/useApi";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtDateTime } from "@/lib/format";
+import { cx, fmtDateTime } from "@/lib/format";
+import { type Theme, THEME_LABELS, useTheme } from "@/lib/theme";
 
 type S = {
   farm: Record<string, string | number | null>;
@@ -21,7 +22,7 @@ type S = {
   roles: { code: string; label: string; permissions: string[] }[];
   can_edit: boolean;
 };
-type Tab = "profile" | "farm" | "dict" | "ids" | "import" | "ai" | "roles";
+type Tab = "profile" | "appearance" | "farm" | "tasks" | "dict" | "ids" | "import" | "ai" | "roles";
 const CAT: Record<string, string> = { lactating: "Лактация", dry: "Сухостой", hospital: "Госпиталь", young: "Молодняк", heifer: "Тёлки", other: "Прочее" };
 
 export default function SettingsPage() {
@@ -43,7 +44,9 @@ export default function SettingsPage() {
         onChange={setTab}
         tabs={[
           { value: "profile", label: "Профиль" },
+          { value: "appearance", label: "Оформление" },
           { value: "farm", label: "Ферма" },
+          { value: "tasks", label: "Правила задач" },
           { value: "dict", label: "Справочники" },
           { value: "ids", label: "Идентификаторы" },
           { value: "import", label: "Импорт" },
@@ -87,6 +90,10 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
+        ) : tab === "appearance" ? (
+          <Appearance />
+        ) : tab === "tasks" ? (
+          <TaskRules canEdit={can("settings:write")} />
         ) : tab === "farm" ? (
           <div className="card card-pad max-w-2xl space-y-4">
             {!data.can_edit && (
@@ -246,6 +253,115 @@ export default function SettingsPage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function ThemePreview({ t }: { t: "light" | "dark" }) {
+  const c = t === "dark" ? { bg: "#0b0c0e", s: "#161618", l: "rgba(255,255,255,.08)", ink: "#f5f5f7", ink2: "#a1a1a6", acc: "#30d158" } : { bg: "#f5f5f7", s: "#ffffff", l: "rgba(0,0,0,.08)", ink: "#1d1d1f", ink2: "#5e5e63", acc: "#248a3d" };
+  return (
+    <div className="h-[88px] w-full overflow-hidden rounded-xl" style={{ background: c.bg, border: `1px solid ${c.l}` }} aria-hidden>
+      <div className="flex h-full">
+        <div className="w-[28%] p-2" style={{ borderRight: `1px solid ${c.l}` }}>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="mb-1.5 h-1.5 rounded" style={{ background: i === 0 ? c.acc : c.ink2, opacity: i === 0 ? 1 : 0.35, width: `${80 - i * 15}%` }} />
+          ))}
+        </div>
+        <div className="flex-1 p-2">
+          <div className="h-full rounded-lg p-2" style={{ background: c.s, border: `1px solid ${c.l}` }}>
+            <div className="h-1.5 w-1/2 rounded" style={{ background: c.ink }} />
+            <div className="mt-1.5 h-1.5 w-3/4 rounded" style={{ background: c.ink2, opacity: 0.5 }} />
+            <div className="mt-3 h-3 w-10 rounded" style={{ background: c.acc }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Appearance() {
+  const { theme, apply } = useTheme();
+  const opts: Theme[] = ["light", "dark", "system"];
+  return (
+    <div className="card card-pad max-w-3xl">
+      <div className="section-title">Тема интерфейса</div>
+      <p className="mt-1 text-[13px] text-ink-2">Выбор сохраняется в этом браузере и применяется до отрисовки страницы. «Как в системе» следует настройке устройства.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Тема интерфейса">
+        {opts.map((t) => (
+          <button
+            key={t}
+            role="radio"
+            aria-checked={theme === t}
+            onClick={() => apply(t)}
+            className={cx("rounded-2xl border p-3 text-left transition-colors", theme === t ? "border-accent bg-accent-soft" : "border-line hover:bg-fill")}
+          >
+            {t === "system" ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                <ThemePreview t="light" />
+                <ThemePreview t="dark" />
+              </div>
+            ) : (
+              <ThemePreview t={t} />
+            )}
+            <div className="mt-2.5 flex items-center justify-between text-[13.5px] font-medium">
+              {THEME_LABELS[t]}
+              {theme === t && <Check size={15} className="text-accent" />}
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Rules = Record<string, number | boolean | string>;
+function TaskRules({ canEdit }: { canEdit: boolean }) {
+  const toast = useToast();
+  const { data, reload } = useApi<{ rules: Rules; labels: Record<string, string> }>("/api/tasks/rules");
+  const [f, setF] = useState<Rules>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (data) setF(data.rules);
+  }, [data]);
+  if (!data) return <Skeleton className="h-60" />;
+  const keys = Object.keys(data.labels);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("/api/tasks/rules", { method: "PUT", body: Object.fromEntries(keys.map((k) => [k, Number(f[k])])) });
+      toast({ kind: "success", title: "Правила утверждены" });
+      reload();
+    } catch (e) {
+      toast({ kind: "error", title: "Не сохранено", text: (e as ApiError).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card card-pad max-w-2xl space-y-4">
+      <div>
+        <div className="section-title">Сроки для задач воспроизводства</div>
+        <p className="mt-1 text-[13px] text-ink-2">
+          Это регламент хозяйства, а не универсальные ветеринарные нормы.{" "}
+          {data.rules.confirmed ? <Pill tone="ok">утверждено: {String(data.rules.confirmed_by || "руководитель")}</Pill> : <Pill tone="warn">значения по умолчанию — не подтверждены</Pill>}
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {keys.map((k) => (
+          <Field key={k} label={data.labels[k]}>
+            <input className="input tnum" inputMode="numeric" disabled={!canEdit} value={String(f[k] ?? "")} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+          </Field>
+        ))}
+      </div>
+      {canEdit ? (
+        <button className="btn btn-primary" disabled={busy} onClick={save}>
+          Утвердить правила
+        </button>
+      ) : (
+        <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+          <Lock size={13} /> Изменяет руководитель
+        </div>
+      )}
     </div>
   );
 }

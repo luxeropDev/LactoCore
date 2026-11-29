@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     # env_ignore_empty: "VAR=" in docker-compose/.env means "not set", not an invalid value
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore", env_ignore_empty=True)
 
-    app_name: str = "BoviID"
+    app_name: str = "LactoCore"
     farm_name: str = "Молочная ферма, Северо-Казахстанская область"
     environment: str = "development"
 
@@ -41,6 +41,17 @@ class Settings(BaseSettings):
     seed_import_path: str | None = None  # path to the real workbook to import on first start
     max_upload_mb: int = 40
     farm_timezone: str = "Asia/Almaty"
+
+    # Local ML (CPU only, no external services). Artifacts are versioned files + a DB registry.
+    ml_artifact_dir: Path = BASE_DIR / "data" / "ml"
+    ml_seed: int = 42
+    ml_auto_infer_after_import: bool = True
+    # Queue one training job (deploying only models that pass the quality gate) when no model exists yet.
+    # Runs in the background worker after start-up — never blocks the API.
+    ml_train_on_start: bool = False
+    # In-process worker threads that execute DB-queued background jobs (0 = only the CLI worker runs them).
+    job_worker_threads: int = 1
+    job_stale_minutes: int = 30
 
     # AI provider (optional). provider: none | openai | openrouter | compatible
     ai_provider: str = "none"

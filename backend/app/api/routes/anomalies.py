@@ -105,6 +105,10 @@ def update_anomaly(anomaly_id: int, body: AnomalyPatch, request: Request, db: Se
         if body.assigned_to_id and not db.get(User, body.assigned_to_id):
             raise HTTPException(422, "Пользователь не найден")
         a.assigned_to_id = body.assigned_to_id
+    if body.status and body.status != old:
+        from app.ml.service import feedback_from_anomaly
+
+        feedback_from_anomaly(db, a, body.status, a.resolution_note, current.id, current.name)
     audit(db, current, "anomaly.update", "anomaly", a.id, {"status": [old, a.status], "note": body.resolution_note}, client_ip(request))
     db.commit()
     animal = db.get(Animal, a.animal_id) if a.animal_id else None
@@ -125,6 +129,10 @@ def bulk(body: BulkIn, request: Request, db: Session = Depends(get_db), current:
         if not can_resolve_category(current.roles, a.category):
             skipped += 1
             continue
+        if a.status != body.status:
+            from app.ml.service import feedback_from_anomaly
+
+            feedback_from_anomaly(db, a, body.status, body.resolution_note, current.id, current.name)
         a.status, a.resolution_note = body.status, body.resolution_note
         if body.status != "reviewed":
             a.resolved_by_id, a.resolved_by_name, a.resolved_at = current.id, current.name, now
@@ -134,8 +142,17 @@ def bulk(body: BulkIn, request: Request, db: Session = Depends(get_db), current:
     return {"updated": done, "skipped": skipped}
 
 
-@router.post("/rescan", summary="Перепроверить данные")
-def rescan(request: Request, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.QUALITY_RESOLVE))):
+@router.post("/rescan", summary="Перепроверить данные всего стада")
+def rescan(request: Request, background: bool = Query(False, description="Выполнить как фоновую задачу (рекомендуется для больших стад)"),
+           db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.QUALITY_RESOLVE))):
+    if background:
+        from app.services import jobs
+
+        job = jobs.enqueue(db, "quality.rescan", {}, current, dedupe_key="quality.rescan")
+        audit(db, current, "anomaly.rescan_queued", "job", job.id, None, client_ip(request))
+        db.commit()
+        jobs.notify()
+        return {"job": jobs.job_dict(job)}
     stats = detect_anomalies(db)
     audit(db, current, "anomaly.rescan", "anomaly", None, stats, client_ip(request))
     db.commit()

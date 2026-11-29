@@ -91,4 +91,7 @@ class Anomaly(Base):
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (UniqueConstraint("fingerprint", name="uq_anomaly_fingerprint"),)
+    __table_args__ = (
+        UniqueConstraint("fingerprint", name="uq_anomaly_fingerprint"),
+        Index("ix_anomaly_animal_status", "animal_id", "status"),
+    )

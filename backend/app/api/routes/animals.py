@@ -65,6 +65,8 @@ def _registry_query(q: str | None, group_id: int | None, status: str | None, bre
     if status:
         sts = [x for x in status.split(",") if x]
         stmt = stmt.where(Animal.status.in_(sts))
+    else:
+        stmt = stmt.where(Animal.status != "merged")  # merged duplicates are shown only when asked for explicitly
     if breed_id:
         stmt = stmt.where(Animal.breed_id == breed_id)
     if sex in ("F", "M"):
@@ -357,6 +359,29 @@ def animal_movements(animal_id: int, db: Session = Depends(get_db), current: Cur
 @router.get("/{animal_id}/pedigree")
 def animal_pedigree(animal_id: int, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.PEDIGREE_READ))):
     return PS.pedigree(db, get_animal(db, animal_id))
+
+
+@router.get("/{animal_id}/genealogy", summary="Генеалогия: предки (до 4 поколений), потомки, полнота родословной")
+def genealogy(animal_id: int, generations: int = Query(4, ge=1, le=6), db: Session = Depends(get_db),
+              _: CurrentUser = Depends(require(P.PEDIGREE_READ))):
+    from app.services import genealogy as G
+
+    a = get_animal(db, animal_id)
+    tree = G.ancestors(db, a, generations)
+    return {"tree": tree, "descendants": G.descendants(db, a, 2), "completeness": G.completeness(tree, 3),
+            "note": "Родословная быков не ведётся: ветви на быке заканчиваются."}
+
+
+@router.get("/{animal_id}/relationship-check", summary="Проверка возможного родства с быком перед осеменением")
+def relationship(animal_id: int, bull_id: int, db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.REPRO_READ))):
+    from app.models import Bull
+    from app.services.genealogy import relationship_check
+
+    a = get_animal(db, animal_id)
+    b = db.get(Bull, bull_id)
+    if not b:
+        raise HTTPException(404, "Бык не найден")
+    return relationship_check(db, a, b)
 
 
 @router.get("/{animal_id}/documents")
