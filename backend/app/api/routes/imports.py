@@ -317,7 +317,7 @@ def report(job_id: int, db: Session = Depends(get_db), _: CurrentUser = Depends(
     wb = Workbook()
     ws = wb.active
     ws.title = "Сводка"
-    ws.append(["Отчёт об импорте BoviID"])
+    ws.append(["Отчёт об импорте LactoCore"])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append(["Файл", job.filename])
     ws.append(["SHA-256", job.file_hash])
@@ -357,4 +357,4 @@ def report(job_id: int, db: Session = Depends(get_db), _: CurrentUser = Depends(
     buf = io.BytesIO()
     wb.save(buf)
     return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f'attachment; filename="boviid-import-{job_id}.xlsx"'})
+                    headers={"Content-Disposition": f'attachment; filename="lactocore-import-{job_id}.xlsx"'})

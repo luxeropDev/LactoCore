@@ -6,8 +6,11 @@ Sheet and column names in farm spreadsheets drift over time («Инв. №», «
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
+import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +18,8 @@ from typing import Any
 import pandas as pd
 
 from app.etl.normalize import clean_str, is_blank, norm_header
+
+log = logging.getLogger("lactocore.etl.reader")
 
 
 @dataclass(frozen=True)
@@ -141,6 +146,7 @@ class SheetData:
     unmapped: list[str]
     missing_required: list[str]
     rows: list[tuple[int, dict[str, Any], dict[str, Any]]] = field(default_factory=list)  # (excel_row, fields, raw)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -150,6 +156,7 @@ class WorkbookData:
     legend_sheets: list[str]
     missing_sheets: list[str]
     file_hash: str
+    duplicate_sheets: list[dict[str, str]] = field(default_factory=list)
 
 
 def file_sha256(path: Path) -> str:
@@ -199,7 +206,23 @@ def _find_header_row(df: pd.DataFrame, spec: SheetSpec) -> int:
     return best
 
 
-def _map_columns(headers: list[str], spec: SheetSpec) -> tuple[dict[str, int], list[str]]:
+def _dedupe_headers(headers: list[str]) -> tuple[list[str], list[str]]:
+    """Two columns with the same title must not overwrite each other in ``raw``: the second becomes «X (2)»."""
+    seen: dict[str, int] = {}
+    out, dups = [], []
+    for h in headers:
+        k = norm_header(h)
+        if k in seen:
+            seen[k] += 1
+            out.append(f"{h} ({seen[k]})")
+            dups.append(h)
+        else:
+            seen[k] = 1
+            out.append(h)
+    return out, sorted(set(dups))
+
+
+def _map_columns(headers: list[str], spec: SheetSpec) -> tuple[dict[str, int], list[str], dict[str, Any]]:
     normed = [norm_header(h) for h in headers]
     mapping: dict[str, int] = {}
     used: set[int] = set()
@@ -210,14 +233,60 @@ def _map_columns(headers: list[str], spec: SheetSpec) -> tuple[dict[str, int], l
                 mapping[fld] = i
                 used.add(i)
                 break
-    unmapped = [headers[i] for i in range(len(headers)) if i not in used and clean_str(headers[i])]
-    return mapping, unmapped
+    unmapped = [headers[i] for i in range(len(headers)) if i not in used and clean_str(headers[i]) and not headers[i].startswith("Столбец ")]
+    # diagnostics: never silent about columns we did not use or could have used differently
+    ambiguous = []
+    for i, h in enumerate(normed):
+        flds = [f for f, al in spec.fields.items() if h in al]
+        if len(flds) > 1:
+            ambiguous.append({"header": headers[i], "fields": flds, "used_as": next((f for f, j in mapping.items() if j == i), None)})
+    base = [norm_header(re.sub(r" \(\d+\)$", "", h)) for h in headers]  # «Жир, % (2)» is a candidate for the same field
+    alternates = {f: [headers[i] for i, h in enumerate(base) if i != j and h in spec.fields[f]] for f, j in mapping.items()}
+    alternates = {f: v for f, v in alternates.items() if v}
+    all_aliases = {a: f for f, al in spec.fields.items() for a in al}
+    suggestions = []
+    for h in unmapped:
+        close = difflib.get_close_matches(norm_header(h), list(all_aliases), n=1, cutoff=0.75)
+        if close and all_aliases[close[0]] not in mapping:
+            suggestions.append({"header": h, "suggested_field": all_aliases[close[0]], "matched_alias": close[0]})
+    return mapping, unmapped, {"ambiguous_headers": ambiguous, "unused_candidates": alternates, "mapping_suggestions": suggestions}
+
+
+def _is_repeated_header(values: list, header_norm: list[str]) -> bool:
+    """A copy of the header row inside the data (sheets pasted together) — not a data row."""
+    hits = sum(1 for v, h in zip(values, header_norm) if h and not is_blank(v) and norm_header(v) == h)
+    return hits >= max(2, int(0.6 * sum(1 for h in header_norm if h)))
+
+
+def _structure(path: Path) -> dict[str, dict[str, Any]]:
+    """Hidden rows/columns, merged cells and formulas (values are read from the cached results)."""
+    from openpyxl import load_workbook
+
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        wb = load_workbook(path, data_only=False, read_only=False)
+    except Exception as e:  # never block an import because of the diagnostic pass
+        log.warning("workbook structure scan failed: %s", e)
+        return out
+    for ws in wb.worksheets:
+        hidden_rows = sorted(r for r, d in ws.row_dimensions.items() if d.hidden)
+        hidden_cols = sorted(c for c, d in ws.column_dimensions.items() if d.hidden)
+        formulas = []
+        for row in ws.iter_rows():
+            for c in row:
+                if c.data_type == "f":
+                    formulas.append(c.coordinate)
+        out[ws.title] = {"hidden_rows": hidden_rows, "hidden_columns": hidden_cols, "merged_ranges": [str(m) for m in ws.merged_cells.ranges],
+                         "formula_cells": formulas, "sheet_hidden": ws.sheet_state != "visible"}
+    wb.close()
+    return out
 
 
 def read_workbook(path: Path) -> WorkbookData:
     xls = pd.ExcelFile(path, engine="openpyxl")
+    struct = _structure(path)
     sheets: dict[str, SheetData] = {}
-    unknown, legend = [], []
+    unknown, legend, duplicate_sheets = [], [], []
     for name in xls.sheet_names:
         spec = _match_sheet(name)
         if spec is None:
@@ -225,20 +294,56 @@ def read_workbook(path: Path) -> WorkbookData:
             continue
         if spec.key in sheets:
             unknown.append(name)
+            duplicate_sheets.append({"sheet": name, "type": spec.title, "imported_sheet": sheets[spec.key].sheet_name})
             continue
         df = pd.read_excel(xls, sheet_name=name, header=None, dtype=object)
         hdr = _find_header_row(df, spec) if len(df) else 0
         headers = [clean_str(h) or f"Столбец {i + 1}" for i, h in enumerate(df.iloc[hdr].tolist())] if len(df) else []
-        mapping, unmapped = _map_columns(headers, spec)
+        headers, dup_headers = _dedupe_headers(headers)
+        mapping, unmapped, mdiag = _map_columns(headers, spec)
         missing = [f for f in spec.required if f not in mapping]
         sd = SheetData(spec, name, {f: headers[i] for f, i in mapping.items()}, unmapped, missing)
+        header_norm = [norm_header(h) if not h.startswith("Столбец ") else "" for h in headers]
+        repeated, blank_rows = [], 0
         for ridx in range(hdr + 1, len(df)):
             values = df.iloc[ridx].tolist()
             if all(is_blank(v) for v in values):
+                blank_rows += 1
+                continue
+            if _is_repeated_header(values, header_norm):
+                repeated.append(ridx + 1)
                 continue
             raw = {headers[i]: _json_safe(v) for i, v in enumerate(values) if i < len(headers)}
             fields = {f: (values[i] if i < len(values) else None) for f, i in mapping.items()}
             sd.rows.append((ridx + 1, fields, raw))  # excel row numbers are 1-based
+        st = struct.get(name, {})
+        data_rows = {r for r, _f, _raw in sd.rows}
+        hidden = [r for r in st.get("hidden_rows", []) if r in data_rows]
+        # a formula whose cached value is empty arrives as a blank cell: report it, never guess the value
+        empty_formulas = []
+        for coord in st.get("formula_cells", []):
+            col = "".join(ch for ch in coord if ch.isalpha())
+            row = int("".join(ch for ch in coord if ch.isdigit()))
+            ci = _col_index(col)
+            if 0 <= row - 1 < len(df) and ci < df.shape[1] and is_blank(df.iat[row - 1, ci]):
+                empty_formulas.append(coord)
+        sd.diagnostics = {
+            "header_row": hdr + 1, "duplicate_headers": dup_headers, **mdiag,
+            "repeated_header_rows": repeated, "blank_rows_skipped": blank_rows,
+            "hidden_rows": {"count": len(hidden), "rows": hidden[:30], "note": "скрытые строки импортируются как обычные"} if hidden else None,
+            "hidden_columns": st.get("hidden_columns") or None,
+            "merged_ranges": st.get("merged_ranges", [])[:20] or None,
+            "formula_cells": len(st.get("formula_cells", [])),
+            "formulas_without_value": empty_formulas[:30] or None,
+            "sheet_hidden": st.get("sheet_hidden", False),
+        }
         sheets[spec.key] = sd
     missing_sheets = [s.title for s in SHEETS if s.key not in sheets]
-    return WorkbookData(sheets, unknown, legend, missing_sheets, file_sha256(path))
+    return WorkbookData(sheets, unknown, legend, missing_sheets, file_sha256(path), duplicate_sheets)
+
+
+def _col_index(letters: str) -> int:
+    n = 0
+    for ch in letters.upper():
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1

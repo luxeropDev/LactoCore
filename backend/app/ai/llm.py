@@ -19,7 +19,7 @@ log = logging.getLogger("boviid.ai")
 
 DEFAULT_BASE = {"openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 
-SYSTEM = """Ты — модуль разбора запросов системы учёта КРС BoviID. Твоя единственная задача — сопоставить вопрос пользователя
+SYSTEM = """Ты — модуль разбора запросов системы учёта КРС LactoCore. Твоя единственная задача — сопоставить вопрос пользователя
 с одним намерением (intent) из каталога и заполнить его параметры. Не придумывай намерения и параметры вне каталога.
 Если вопрос не соответствует ни одному намерению, требует прогноза, диагноза или изменения данных — верни {"intent": "unknown"}.
 Ответ строго в формате JSON без пояснений: {"intent": "<имя>", "params": {...}}."""
@@ -47,7 +47,7 @@ class LLMProvider:
         ]
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
         if self.provider == "openrouter":
-            headers["X-Title"] = "BoviID"
+            headers["X-Title"] = "LactoCore"
         body = {"model": self.model, "messages": messages, "temperature": 0, "max_tokens": 200, "response_format": {"type": "json_object"}}
         try:
             r = httpx.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=self.timeout)

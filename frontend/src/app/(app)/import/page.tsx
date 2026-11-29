@@ -13,12 +13,46 @@ import { api, ApiError, download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cx, fmtDateTime, fmtNum } from "@/lib/format";
 
-type SheetPreview = { key: string; title: string; sheet_name: string; rows: number; columns: Record<string, string>; unmapped_columns: string[]; missing_required: string[]; invalid_dates: number; duplicate_rows: number; blank_identifiers: number; sample: Record<string, unknown>[] };
+type SheetPreview = { key: string; title: string; sheet_name: string; rows: number; columns: Record<string, string>; unmapped_columns: string[]; missing_required: string[]; invalid_dates: number; duplicate_rows: number; blank_identifiers: number; sample: Record<string, unknown>[]; diagnostics?: SheetDiagnostics };
+type SheetDiagnostics = {
+  header_row: number;
+  duplicate_headers: string[];
+  ambiguous_headers: { header: string; fields: string[]; used_as: string | null }[];
+  unused_candidates: Record<string, string[]>;
+  mapping_suggestions: { header: string; suggested_field: string }[];
+  repeated_header_rows: number[];
+  hidden_rows: { count: number; rows: number[] } | null;
+  hidden_columns: string[] | null;
+  merged_ranges: string[] | null;
+  formula_cells: number;
+  formulas_without_value: string[] | null;
+  sheet_hidden: boolean;
+};
+
+/** Structural findings of the reader — shown, never silently resolved. */
+function diagNotes(d?: SheetDiagnostics): string[] {
+  if (!d) return [];
+  const n: string[] = [];
+  if (d.header_row > 1) n.push(`заголовок найден в строке ${d.header_row}`);
+  if (d.duplicate_headers.length) n.push(`повторяющиеся заголовки: ${d.duplicate_headers.join(", ")} (сохранены как «… (2)»)`);
+  for (const [f, hs] of Object.entries(d.unused_candidates)) n.push(`для поля «${f}» есть ещё столбцы: ${hs.join(", ")} — использован первый`);
+  for (const a of d.ambiguous_headers) n.push(`«${a.header}» подходит к полям ${a.fields.join(" / ")}${a.used_as ? `, использован как «${a.used_as}»` : ""}`);
+  for (const sg of d.mapping_suggestions) n.push(`«${sg.header}» похож на поле «${sg.suggested_field}» — не сопоставлен автоматически, переименуйте столбец при необходимости`);
+  if (d.repeated_header_rows.length) n.push(`повторные строки заголовка пропущены: ${d.repeated_header_rows.slice(0, 10).join(", ")}`);
+  if (d.hidden_rows) n.push(`скрытых строк: ${d.hidden_rows.count} (импортируются как обычные)`);
+  if (d.hidden_columns?.length) n.push(`скрытые столбцы: ${d.hidden_columns.join(", ")}`);
+  if (d.merged_ranges?.length) n.push(`объединённые ячейки: ${d.merged_ranges.slice(0, 5).join(", ")}${d.merged_ranges.length > 5 ? "…" : ""}`);
+  if (d.formulas_without_value?.length) n.push(`формулы без сохранённого значения (пустые): ${d.formulas_without_value.slice(0, 8).join(", ")}`);
+  else if (d.formula_cells) n.push(`формул: ${d.formula_cells} (используются сохранённые значения)`);
+  if (d.sheet_hidden) n.push("лист скрыт в книге");
+  return n;
+}
 type Preview = {
   file_hash: string;
   sheets: SheetPreview[];
   missing_sheets: string[];
   unknown_sheets: string[];
+  duplicate_sheets?: { sheet: string; type: string; imported_sheet: string }[];
   legend_sheets: string[];
   total_rows: number;
   can_import: boolean;
@@ -315,6 +349,11 @@ export default function ImportPage() {
                 <div className="rounded-[var(--r-xl)] border border-warn/30 bg-warn-soft p-4 text-[13px]">
                   {p.missing_sheets.length > 0 && <div>Не найдены листы: {p.missing_sheets.join(", ")} — соответствующие данные не будут загружены.</div>}
                   {p.unknown_sheets.length > 0 && <div>Нераспознанные листы (пропущены): {p.unknown_sheets.join(", ")}</div>}
+                  {(p.duplicate_sheets || []).map((d) => (
+                    <div key={d.sheet}>
+                      Лист «{d.sheet}» распознан как «{d.type}», но этот тип уже загружается из «{d.imported_sheet}» — второй лист не импортируется. Объедините листы в один.
+                    </div>
+                  ))}
                 </div>
               )}
               <Tabs value={ptab} onChange={setPtab} tabs={[{ value: "sheets", label: "Листы и столбцы" }, { value: "conflicts", label: "Идентификаторы и конфликты" }]} />
@@ -328,7 +367,7 @@ export default function ImportPage() {
                           <th style={{ textAlign: "right" }}>Строк</th>
                           <th>Распознано столбцов</th>
                           <th>Проблемы</th>
-                          <th>Нераспознанные столбцы</th>
+                          <th>Нераспознанные столбцы и структура</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -351,7 +390,16 @@ export default function ImportPage() {
                                 {!s.missing_required.length && !s.invalid_dates && !s.duplicate_rows && !s.blank_identifiers && <Pill tone="ok">OK</Pill>}
                               </div>
                             </td>
-                            <td className="text-[12px] text-ink-3">{s.unmapped_columns.join(", ") || "—"}</td>
+                            <td className="text-[12px] text-ink-3">
+                              {s.unmapped_columns.join(", ") || "—"}
+                              {diagNotes(s.diagnostics).length > 0 && (
+                                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11.5px] text-warn">
+                                  {diagNotes(s.diagnostics).map((t) => (
+                                    <li key={t}>{t}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     seed_demo_users: bool | None = None  # default: on outside production
     seed_replace_demo: bool = False  # allow SEED_IMPORT_PATH to replace demo data already in the database
     seed_import_path: str | None = None  # path to the real workbook to import on first start
+    # Run the first-start workbook import as a background job (the API starts serving immediately and
+    # /api/health/ready reports progress). Off = import inline before the API starts (CLI / tests).
+    seed_in_background: bool = False
     max_upload_mb: int = 40
     farm_timezone: str = "Asia/Almaty"
 

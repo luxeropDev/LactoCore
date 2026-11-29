@@ -148,7 +148,13 @@ def run_inference(db: Session, animal_ids: list[int] | None = None, report: Repo
             out[name] = {"status": "not_deployed"}
             continue
         report(step, f"{registry.MODEL_NAMES[name]}: расчёт")
-        p = registry.load_artifact(m)
+        try:
+            p = registry.load_artifact(m)
+        except registry.RegistryError as e:
+            # missing / tampered artifact: this model produces nothing (no stale or fake results), the others still run
+            log.error("model %s v%s artifact unusable: %s", m.name, m.version, e)
+            out[name] = {"status": "artifact_error", "error": str(e)}
+            continue
         curve = F.Curve.from_dict(p["curve"])
         if name == "yield_forecast":
             out[name] = _infer_forecast(db, m, p, F.add_curve_features(latest, curve, horizon_days=p["horizon_days"]))
@@ -166,7 +172,7 @@ def _infer_forecast(db: Session, m: MLModel, p: dict, X: pd.DataFrame) -> dict:
         return {"scored": 0}
     feats = p["features"]
     pred = p["model"].predict(X[feats])
-    lo, hi = p["q10"].predict(X[feats]), p["q90"].predict(X[feats])
+    dlo, dhi = T.display_interval(pred, p["q10"].predict(X[feats]), p["q90"].predict(X[feats]))
     contrib, basev = explain.tree_shap(p["model"], X[feats])
     ref = _ref(m)
     rows = []
@@ -174,8 +180,8 @@ def _infer_forecast(db: Session, m: MLModel, p: dict, X: pd.DataFrame) -> dict:
         exp = explain.local(feats, r, contrib[i], basev[i], reference=ref, output="кг (вклад в прогноз)")
         rows.append({"model_id": m.id, "model_name": m.name, "animal_id": int(r["animal_id"]), "measurement_id": int(r["id"]),
                      "as_of": r["event_date"].date(), "target_date": (r["event_date"] + timedelta(days=int(p["horizon_days"]))).date(),
-                     "value": round(float(pred[i]), 2), "lower": round(float(min(lo[i], pred[i])), 2) if p["interval_reliable"] else None,
-                     "upper": round(float(max(hi[i], pred[i])), 2) if p["interval_reliable"] else None, "flagged": False,
+                     "value": round(float(pred[i]), 2), "lower": round(float(dlo[i]), 2) if p["interval_reliable"] else None,
+                     "upper": round(float(dhi[i]), 2) if p["interval_reliable"] else None, "flagged": False,
                      "features": _feature_values(r, feats), "explanation": exp})
     _upsert(db, rows)
     return {"scored": len(rows)}
@@ -228,9 +234,12 @@ def _infer_anomaly(db: Session, m: MLModel, p: dict, X: pd.DataFrame, full: bool
     ref = {**_ref(m), "robust_z": 0.0, "rel_delta_prev": 0.0, "stage_ratio": 1.0, "scc_delta": 0.0, "fat_delta": 0.0, "protein_delta": 0.0}
     rows, flagged_rows = [], []
     fid = (m.metrics or {}).get("surrogate_fidelity_r2")
+    reliable = bool(p.get("explanation_reliable", True))  # artifacts trained before this flag existed passed the R² gate
     for i, (_, r) in enumerate(X.iterrows()):
         exp = explain.local(feats, r, contrib[i], basev[i], reference=ref, method="TreeSHAP (суррогатная модель)",
                             output=f"оценка аномальности; точность суррогата R²={fid}")
+        if not reliable:
+            exp["warning"] = "Суррогат плохо воспроизводит детектор на отмеченных строках — объяснение приблизительное."
         flag = bool(score[i] >= thr)
         rows.append({"model_id": m.id, "model_name": m.name, "animal_id": int(r["animal_id"]), "measurement_id": int(r["id"]),
                      "as_of": r["event_date"].date(), "target_date": None, "value": round(float(score[i]), 5), "lower": None, "upper": None,

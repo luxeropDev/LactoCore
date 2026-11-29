@@ -81,6 +81,16 @@ def _reg_metrics(y: np.ndarray, p: np.ndarray) -> dict:
             "r2": round(float(r2_score(y, p)), 4) if len(y) > 1 else None, "bias": round(float(np.mean(p - y)), 3)}
 
 
+def pinball(y: np.ndarray, q: np.ndarray, alpha: float) -> float:
+    d = y - q
+    return float(np.mean(np.maximum(alpha * d, (alpha - 1) * d)))
+
+
+def display_interval(point: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The interval shown to users (also used for evaluation): always contains the point forecast."""
+    return np.minimum(lo, point), np.maximum(hi, point)
+
+
 def _dim_stage(dim: pd.Series) -> pd.Series:
     return pd.cut(dim, bins=[-1, 60, 150, 305, 10_000], labels=["0–60", "61–150", "151–305", ">305"]).astype(str)
 
@@ -146,12 +156,30 @@ def train_forecast(base: pd.DataFrame, seed: int = 42) -> TrainResult:
     pred = model.predict(te[feats])
     naive = te["milk_kg"].to_numpy()
     curve_naive = (te["milk_kg"] * te["stage_expected_next"] / te["stage_expected"].where(te["stage_expected"] > 0)).fillna(te["milk_kg"]).to_numpy()
-    lo, hi = q[0.1].predict(te[feats]), q[0.9].predict(te[feats])
+    lo_raw, hi_raw = q[0.1].predict(te[feats]), q[0.9].predict(te[feats])
+    # Separately fitted quantile models can cross each other or the point forecast. Inference shows
+    # [min(P10, point), max(P90, point)] — coverage is measured on exactly that displayed interval.
+    crossing = float(np.mean((lo_raw > pred) | (pred > hi_raw) | (lo_raw > hi_raw)))
+    lo, hi = display_interval(pred, lo_raw, hi_raw)
     coverage = float(np.mean((y >= lo) & (y <= hi)))
+    coverage_raw = float(np.mean((y >= lo_raw) & (y <= hi_raw)))
+    # baseline interval: last control ± empirical residual quantiles of the naive forecast on the training period
+    r_tr = (tr["y_forecast"] - tr["milk_kg"]).to_numpy()
+    b_lo, b_hi = naive + np.quantile(r_tr, 0.1), naive + np.quantile(r_tr, 0.9)
+    pin = {"model": round((pinball(y, lo, 0.1) + pinball(y, hi, 0.9)) / 2, 4),
+           "baseline_naive_residual_quantiles": round((pinball(y, b_lo, 0.1) + pinball(y, b_hi, 0.9)) / 2, 4)}
     m_model, m_naive, m_curve = _reg_metrics(y, pred), _reg_metrics(y, naive), _reg_metrics(y, curve_naive)
     best_base = min(m_naive["mae"], m_curve["mae"])
     improvement = (best_base - m_model["mae"]) / best_base if best_base else 0.0
-    interval_ok = 0.72 <= coverage <= 0.88
+    interval_ok = 0.72 <= coverage <= 0.88 and pin["model"] <= pin["baseline_naive_residual_quantiles"]
+    gap = te["next_gap"]
+    horizon = []
+    for lab_, a, b in (("15–25 дн.", 15, 25), ("26–35 дн.", 26, 35), ("36–50 дн.", 36, 50)):
+        mk = gap.between(a, b).to_numpy()
+        if mk.sum() >= 30:
+            horizon.append({"segment": lab_, "n": int(mk.sum()), "mae": round(float(mean_absolute_error(y[mk], pred[mk])), 3),
+                            "baseline_mae": round(float(mean_absolute_error(y[mk], naive[mk])), 3),
+                            "coverage": round(float(np.mean((y[mk] >= lo[mk]) & (y[mk] <= hi[mk]))), 4)})
     checks = [
         {"check": "Тестовая выборка ≥ 200 пар", "passed": len(te) >= 200, "value": int(len(te))},
         {"check": "MAE модели ниже лучшего наивного прогноза минимум на 3%", "passed": improvement >= 0.03, "value": round(improvement, 4)},
@@ -161,9 +189,13 @@ def train_forecast(base: pd.DataFrame, seed: int = 42) -> TrainResult:
     metrics = {
         "test": m_model, "baseline_naive_last": m_naive, "baseline_curve_adjusted": m_curve, "improvement_vs_best_baseline": round(improvement, 4),
         "valid": _reg_metrics(va["y_forecast"].to_numpy(), model.predict(va[feats])),
-        "interval": {"nominal": 0.8, "coverage_test": round(coverage, 4), "reliable": interval_ok,
-                     "mean_width_kg": round(float(np.mean(hi - lo)), 2)},
-        "segments": _segments(te, y, pred, naive), "best_iteration": best, "train_seconds": round(time.time() - t0, 2),
+        "interval": {"nominal": 0.8, "coverage_test": round(coverage, 4), "coverage_test_raw_quantiles": round(coverage_raw, 4),
+                     "quantile_crossing_share": round(crossing, 4), "reliable": interval_ok, "mean_width_kg": round(float(np.mean(hi - lo)), 2),
+                     "baseline_coverage_test": round(float(np.mean((y >= b_lo) & (y <= b_hi))), 4),
+                     "baseline_mean_width_kg": round(float(np.mean(b_hi - b_lo)), 2), "pinball_loss": pin,
+                     "rule": "показывается, если покрытие на тесте 72–88% и pinball loss не хуже базового интервала"},
+        "point_forecast": "условное среднее (LightGBM L2), не медиана P50",
+        "segments": {**_segments(te, y, pred, naive), "horizon": horizon}, "best_iteration": best, "train_seconds": round(time.time() - t0, 2),
         "evaluation_data": "held-out chronological test period",
     }
     return TrainResult(
@@ -177,7 +209,7 @@ def train_forecast(base: pd.DataFrame, seed: int = 42) -> TrainResult:
         feature_schema=_schema(feats, tr), params={**params, "best_iteration": best, "split": bounds, "target": "next control-milking yield, 15–50 d"},
         dataset=_dataset_meta(d, part, bounds),
         limitations=["Прогноз — ожидаемое значение при сохранении текущих условий; не учитывает будущие болезни, смену рациона и запуск.",
-                     "Диапазон P10–P90 показывается только если его фактическое покрытие на тесте 72–88%." if interval_ok else
+                     "Диапазон P10–P90 эмпирический (покрытие измерено на тестовом периоде), а не статистически калиброванный интервал." if interval_ok else
                      "Диапазон P10–P90 не прошёл проверку покрытия на тесте и в интерфейсе не показывается.",
                      "Для первых контролей после отёла (нет предыдущего контроля) точность ниже — см. ошибки по стадиям лактации."],
     )
@@ -222,6 +254,12 @@ def train_risk(base: pd.DataFrame, seed: int = 42) -> TrainResult:
     stage = lgb.LGBMClassifier(**{**params, "n_estimators": best})
     stage.fit(tr[stage_feats], tr["y_risk"].astype(int))
     auc_stage = float(roc_auc_score(y, stage.predict_proba(te[stage_feats])[:, 1]))
+    # history-only baseline: stage + veterinary history, no milk-recording signals. If the model cannot beat it,
+    # it is a recurrence counter, not an early warning from control-milking data.
+    hist_feats = stage_feats + ["mastitis_365", "days_since_mastitis", "vet_any_30", "days_since_vet"]
+    hist = lgb.LGBMClassifier(**{**params, "n_estimators": best})
+    hist.fit(tr[hist_feats], tr["y_risk"].astype(int))
+    auc_hist = float(roc_auc_score(y, hist.predict_proba(te[hist_feats])[:, 1]))
     thr = float(np.quantile(sv, 0.95))  # flag the top 5% of the validation distribution
     flagged = s >= thr
     prec = float(y[flagged].mean()) if flagged.any() else 0.0
@@ -236,12 +274,16 @@ def train_risk(base: pd.DataFrame, seed: int = 42) -> TrainResult:
         {"check": "ROC-AUC выше базового правила «только СОМК» минимум на 0.02", "passed": auc - auc_base >= 0.02, "value": round(auc - auc_base, 4)},
         {"check": "ROC-AUC выше модели «только стадия и номер лактации» минимум на 0.02", "passed": auc - auc_stage >= 0.02,
          "value": round(auc - auc_stage, 4)},
+        {"check": "ROC-AUC выше модели «стадия + история ветзаписей» (без показателей молока) минимум на 0.02",
+         "passed": auc - auc_hist >= 0.02, "value": round(auc - auc_hist, 4)},
     ]
     contrib, base_val = explain.tree_shap(model, te[feats].head(3000))
     metrics = {"test": {"n": int(len(y)), "positives": pte, "prevalence": round(prevalence, 4), "roc_auc": round(auc, 4), "pr_auc": round(ap, 4),
                         "brier": round(float(brier_score_loss(y, s)), 4), "precision_at_threshold": round(prec, 4),
                         "flagged_share": round(float(flagged.mean()), 4), "lift_at_threshold": round(prec / prevalence, 2) if prevalence else None},
                "baseline_scc_only": {"roc_auc": round(auc_base, 4)}, "baseline_stage_only": {"roc_auc": round(auc_stage, 4)},
+               "baseline_vet_history": {"roc_auc": round(auc_hist, 4), "features": hist_feats},
+               "label_source": "записи ветжурнала с категорией диагноза «мастит» (не правила по СОМК)",
                "calibration_bins": calib, "best_iteration": best,
                "train_seconds": round(time.time() - t0, 2), "evaluation_data": "held-out chronological test period"}
     return TrainResult(
@@ -324,9 +366,32 @@ def train_anomaly(base: pd.DataFrame, seed: int = 42) -> TrainResult:
     mean_recall = float(np.mean(list(inj.values()))) if inj else 0.0
 
     # surrogate explainer
+    # Surrogate explainer. Real rows are dense in the "normal" region, so a surrogate fitted on them alone
+    # under-fits the tail — exactly where explanations are shown. The surrogate's training inputs are therefore
+    # augmented with tail points built from TRAINING rows only (typical deviations + feature-wise noise); their
+    # targets are the Isolation Forest's own scores, so no information beyond the detector is added. Fidelity
+    # is measured on the real held-out rows.
+    srng = np.random.default_rng(seed + 1)
+    tr_inj = tr[tr["prev_milk"].notna() & tr["prior_median"].notna()]
+    aug = [Xtr]
+    if len(tr_inj):
+        smp = tr_inj.sample(min(3000, len(tr_inj)), random_state=seed)
+        aug += [_anom_matrix(inject(smp, k, srng), medians) for k in ("yield_drop", "yield_spike", "scc_spike", "fat_protein_swap")]
+    noisy = Xtr.sample(min(4000, len(Xtr)), random_state=seed)
+    aug.append(noisy + srng.normal(0, 1, noisy.shape) * Xtr.std().fillna(0).to_numpy() * 1.5)
+    Xsur = pd.concat(aug, ignore_index=True)
     sur = lgb.LGBMRegressor(**_lgb_params(seed, "regression", n_estimators=400, num_leaves=31, min_child_samples=20))
-    sur.fit(Xtr, s_tr)
-    fidelity = float(r2_score(s_te, sur.predict(Xte))) if len(Xte) > 1 else 0.0
+    sur.fit(Xsur, -iso.score_samples(Xsur))
+    sur_te = sur.predict(Xte)
+    fidelity = float(r2_score(s_te, sur_te)) if len(Xte) > 1 else 0.0
+    # fidelity where it matters: on the rows the detector flags (explanations are only shown for those)
+    flag_if, flag_sur = s_te >= thr, sur_te >= thr
+    agree = {"flagged_by_detector": int(flag_if.sum()),
+             "surrogate_recall_on_flagged": round(float(flag_sur[flag_if].mean()), 4) if flag_if.any() else None,
+             "surrogate_precision": round(float(flag_if[flag_sur].mean()), 4) if flag_sur.any() else None,
+             "mae_on_flagged": round(float(np.mean(np.abs(s_te[flag_if] - sur_te[flag_if]))), 5) if flag_if.any() else None,
+             "spearman": round(float(pd.Series(s_te).corr(pd.Series(sur_te), method="spearman")), 4) if len(Xte) > 1 else None}
+    explanation_reliable = fidelity >= 0.7 and (agree["surrogate_recall_on_flagged"] or 0) >= 0.6
     contrib, base_val = explain.tree_shap(sur, Xte.head(3000))
     checks = [
         {"check": "Доля срабатываний на отложенных реальных строках ≤ 3%", "passed": fpr <= 0.03, "value": round(fpr, 4)},
@@ -336,10 +401,11 @@ def train_anomaly(base: pd.DataFrame, seed: int = 42) -> TrainResult:
     metrics = {"holdout_flag_rate": round(fpr, 4), "train_flag_rate": 0.01, "holdout_rows": int(len(te)),
                "synthetic_injection": {"label": "SYNTHETIC — искусственно внесённые отклонения в реальные строки, не реальные случаи",
                                        "recall_by_type": inj, "mean_recall": round(mean_recall, 4), "rows_per_type": int(len(sample))},
-               "surrogate_fidelity_r2": round(fidelity, 4), "train_seconds": round(time.time() - t0, 2)}
+               "surrogate_fidelity_r2": round(fidelity, 4), "surrogate_agreement": agree,
+               "explanation_reliable": explanation_reliable, "surrogate_training_rows": int(len(Xsur)), "train_seconds": round(time.time() - t0, 2)}
     return TrainResult(
         name="milk_anomaly", task="anomaly", algorithm="Isolation Forest (300 trees) + LightGBM surrogate for TreeSHAP",
-        payload={"model": iso, "surrogate": sur, "features": F.ANOMALY_FEATURES, "medians": medians, "curve": curve.to_dict()},
+        payload={"model": iso, "surrogate": sur, "explanation_reliable": explanation_reliable, "features": F.ANOMALY_FEATURES, "medians": medians, "curve": curve.to_dict()},
         metrics=metrics, threshold={"score": round(thr, 5), "rule": "99-й перцентиль оценки на обучающем периоде"},
         gate={"passed": all(c["passed"] for c in checks), "checks": checks},
         global_explanation={"importance": explain.global_importance(F.ANOMALY_FEATURES, contrib, sur.booster_.feature_importance("gain")),
@@ -349,7 +415,8 @@ def train_anomaly(base: pd.DataFrame, seed: int = 42) -> TrainResult:
         dataset=_dataset_meta(d, part, bounds),
         limitations=["Без учителя: модель находит необычные сочетания показателей, но не знает, ошибка это данных или состояние животного.",
                      "Качество на реальных случаях оценивается только по решениям специалистов в Центре качества (обратная связь).",
-                     "Синтетическая проверка показывает чувствительность к типовым отклонениям и не является метрикой на реальных данных."],
+                     "Синтетическая проверка показывает чувствительность к типовым отклонениям и не является метрикой на реальных данных.",
+                     "Объяснение — TreeSHAP суррогатной LightGBM, аппроксимирующей оценку Isolation Forest, а не прямое объяснение детектора."],
     )
 
 

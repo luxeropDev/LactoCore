@@ -100,6 +100,7 @@ def build_preview(wb: WorkbookData) -> dict[str, Any]:
             "duplicate_rows": dups,
             "blank_identifiers": blank_inv,
             "sample": [raw for _r, _f, raw in sd.rows[:5]],
+            "diagnostics": sd.diagnostics,
         })
     reg = wb.sheets.get("registry")
     if reg:
@@ -134,6 +135,7 @@ def build_preview(wb: WorkbookData) -> dict[str, Any]:
         "sheets": sheets,
         "missing_sheets": wb.missing_sheets,
         "unknown_sheets": wb.unknown_sheets,
+        "duplicate_sheets": wb.duplicate_sheets,
         "legend_sheets": wb.legend_sheets,
         "total_rows": sum(s["rows"] for s in sheets),
         "conflicts": conflicts,

@@ -625,3 +625,11 @@ body {
   background: var(--fill-strong);
   border-radius: 8px;
 }
+/* track, corner and arrow buttons default to a light system colour — invisible in both themes instead */
+.scroll-thin::-webkit-scrollbar-track,
+.scroll-thin::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.scroll-thin::-webkit-scrollbar-button {
+  display: none;
+}

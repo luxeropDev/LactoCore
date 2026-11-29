@@ -170,3 +170,4 @@ def _load_handlers() -> None:
     # importing registers the handlers
     import app.ml.jobs  # noqa: F401
     import app.services.quality_jobs  # noqa: F401
+    import app.services.seed_jobs  # noqa: F401

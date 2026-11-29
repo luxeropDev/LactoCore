@@ -166,7 +166,7 @@ def export(fmt: Literal["csv", "xlsx"] = "xlsx", category: str | None = None, se
     headers = ["ID", "Важность", "Категория", "Код", "Заголовок", "Описание", "Инв. №", "ИНЖ", "Лист", "Строка", "Рекомендация", "Статус", "Комментарий"]
     data = [[a.id, a.severity, CATEGORY_LABELS.get(a.category), a.code, a.title, a.description, an.inventory_number if an else None,
              an.inzh if an else None, a.source_sheet, a.source_row, a.suggested_action, a.status, a.resolution_note] for a, an in rows]
-    return tabular_response("boviid-data-quality", headers, data, fmt)
+    return tabular_response("lactocore-data-quality", headers, data, fmt)
 
 
 @router.get("/users", summary="Пользователи для назначения")

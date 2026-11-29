@@ -134,7 +134,7 @@ def export(request: Request, fmt: Literal["csv", "xlsx"] = "xlsx", q: str | None
              r["age"], r["group"], r["status_label"], r["alerts"], "да" if r["restricted"] else ""] for r in rows]
     audit(db, current, "registry.export", "animal", None, {"format": fmt, "rows": len(data)}, client_ip(request))
     db.commit()
-    return tabular_response("boviid-registry", headers, data, fmt)
+    return tabular_response("lactocore-registry", headers, data, fmt)
 
 
 def tabular_response(name: str, headers: list[str], data: list[list], fmt: str):

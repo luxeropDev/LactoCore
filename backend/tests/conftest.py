@@ -39,6 +39,8 @@ DB_OK = _db_available()
 def pytest_collection_modifyitems(config, items):
     if DB_OK:
         return
+    if os.environ.get("REQUIRE_DB"):  # CI: a missing database is a failure, not a silent skip
+        raise pytest.UsageError(f"REQUIRE_DB is set but PostgreSQL test database is unavailable ({TEST_DB})")
     skip = pytest.mark.skip(reason=f"PostgreSQL test database unavailable ({TEST_DB})")
     for item in items:
         if "db" in item.keywords:

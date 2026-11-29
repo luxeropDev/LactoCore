@@ -49,11 +49,16 @@ def test_group_param_rejects_unknown_group():
 
 @pytest.mark.parametrize("name", list(CATALOG))
 def test_every_intent_compiles_to_read_only_select(name):
+    from types import SimpleNamespace
+
     intent = CATALOG[name]
+    if intent.service:  # read-only service call (no SQL of its own), covered by the DB tests
+        return
     defaults = {"group": "Сухостой", "query": "1027"}
     fields = intent.params.model_fields
     params = intent.params(**{k: v for k, v in defaults.items() if k in fields})
-    stmt, columns, title, notes = intent.build(params, Ctx(as_of=AS_OF))
+    fake = {n: SimpleNamespace(id=i + 1, version=1) for i, n in enumerate(("yield_forecast", "udder_risk", "milk_anomaly"))}
+    stmt, columns, title, notes = intent.build(params, Ctx(as_of=AS_OF, today=AS_OF, models=fake))
     sql = compile_sql(stmt)
     assert_read_only(sql)
     low = sql.lower()

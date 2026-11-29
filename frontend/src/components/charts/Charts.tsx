@@ -169,8 +169,10 @@ export function BarList({
   onClick,
   color,
   unit,
+  digits = 0,
 }: {
   items: { label: string; value: number; hint?: string; key?: string | number; muted?: boolean }[];
+  digits?: number;
   max?: number;
   total?: number;
   onClick?: (key: string | number | undefined) => void;
@@ -188,7 +190,7 @@ export function BarList({
               type="button"
               disabled={!onClick}
               onClick={() => onClick?.(i.key)}
-              title={`${i.label}: ${fmtNum(i.value)}${unit ? " " + unit : ""}${share != null ? ` · ${fmtNum(share, 1)}%` : ""}`}
+              title={`${i.label}: ${fmtNum(i.value, digits)}${unit ? " " + unit : ""}${share != null ? ` · ${fmtNum(share, 1)}%` : ""}`}
               className={cx(
                 "group grid w-full items-center gap-3.5 rounded-[10px] px-2 py-[7px] text-left text-[13px] enabled:hover:bg-fill",
                 total ? "grid-cols-[minmax(110px,34%)_1fr_44px_48px]" : "grid-cols-[minmax(110px,38%)_1fr_48px]",
@@ -201,7 +203,7 @@ export function BarList({
                   style={{ width: `${i.value ? Math.max(1.5, (100 * i.value) / m) : 0}%`, background: color }}
                 />
               </span>
-              <span className="tnum text-right font-medium text-ink">{fmtNum(i.value)}</span>
+              <span className="tnum text-right font-medium text-ink">{fmtNum(i.value, digits)}</span>
               {total ? <span className="tnum text-right text-[12px] text-ink-3">{share != null ? `${fmtNum(share, share < 10 && share > 0 ? 1 : 0)}%` : ""}</span> : null}
             </button>
           </li>

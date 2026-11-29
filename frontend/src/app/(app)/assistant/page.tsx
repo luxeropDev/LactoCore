@@ -3,13 +3,14 @@
 import { ArrowUp, Code2, Download, Info, Loader2, Lock, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { BarList } from "@/components/charts/Charts";
 import { Pill } from "@/components/ui/Badges";
 import { useApi } from "@/hooks/useApi";
 import { api, ApiError } from "@/lib/api";
 import { cx, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 
 type Answer = {
-  status: "ok" | "not_understood" | "forbidden" | "invalid_params";
+  status: "ok" | "not_understood" | "forbidden" | "invalid_params" | "no_model" | "refused_action" | "timeout" | "db_error" | "error";
   engine: string;
   intent?: string;
   intent_description?: string;
@@ -24,7 +25,21 @@ type Answer = {
   tables?: string[];
   notes?: string[];
   suggestions?: string[];
+  supported?: { description: string; example: string }[];
   duration_ms?: number;
+  basis?: "data" | "rule" | "ml";
+  methodology?: string | null;
+  chart?: { type: "bar"; x: string; y: string } | null;
+  links?: { label: string; href: string }[];
+  period?: string | null;
+  source?: { tables: string[]; data_origin: string; data_as_of: string };
+  models?: { name: string; title: string; version: number; data_origin: string | null; trained_at: string | null; limitations: string[] }[] | null;
+};
+
+const BASIS: Record<string, { label: string; tone: "neutral" | "info" | "accent" }> = {
+  data: { label: "Данные учёта", tone: "neutral" },
+  rule: { label: "Правило (не ML)", tone: "info" },
+  ml: { label: "ML-модель", tone: "accent" },
 };
 type Msg = { role: "user" | "assistant"; text?: string; answer?: Answer; error?: string };
 type Status = { llm_enabled: boolean; provider: string | null; model: string | null; fallback: string; suggestions: string[]; intents: { name: string; description: string; allowed: boolean; examples: string[] }[] };
@@ -37,7 +52,7 @@ function exportCsv(a: Answer) {
   const url = URL.createObjectURL(blob);
   const el = document.createElement("a");
   el.href = url;
-  el.download = `boviid-${a.intent}.csv`;
+  el.download = `lactocore-${a.intent}.csv`;
   el.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
@@ -50,14 +65,42 @@ function Result({ a }: { a: Answer }) {
   return (
     <div className="w-full max-w-[880px] space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Pill tone={a.status === "ok" ? "accent" : a.status === "forbidden" ? "warn" : "neutral"}>{a.engine.startsWith("llm") ? `LLM · ${a.engine.slice(4)}` : "Встроенные правила"}</Pill>
+        <Pill tone={a.status === "ok" ? "accent" : a.status === "forbidden" || a.status === "refused_action" ? "warn" : "neutral"}>{a.engine.startsWith("llm") ? `LLM · ${a.engine.slice(4)}` : "Встроенные правила"}</Pill>
         {a.intent_description && <span className="text-[12px] text-ink-3">Запрос: {a.intent_description}</span>}
         {a.duration_ms != null && <span className="tnum text-[12px] text-ink-3">· {a.duration_ms} мс</span>}
       </div>
       <div className="text-[14.5px] leading-relaxed">
-        {a.status === "forbidden" && <Lock size={14} className="mr-1.5 inline text-warn" />}
+        {(a.status === "forbidden" || a.status === "refused_action") && <Lock size={14} className="mr-1.5 inline text-warn" />}
         {a.answer}
       </div>
+      {(a.basis || a.period || a.source) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
+          {a.basis && <Pill tone={BASIS[a.basis].tone}>{BASIS[a.basis].label}</Pill>}
+          {a.period && <span>Период: {a.period}</span>}
+          {a.source && <span>Источник: {a.source.data_origin}</span>}
+        </div>
+      )}
+      {a.models && a.models.length > 0 && (
+        <div className="rounded-xl border border-line px-3 py-2 text-[12px] text-ink-2">
+          {a.models.map((m) => (
+            <div key={m.name}>
+              <span className="font-medium text-ink">{m.title}</span> · версия {m.version}
+              {m.trained_at ? ` · обучена ${fmtDateTime(m.trained_at)}` : ""}
+              {m.data_origin && m.data_origin !== "real" ? " · обучена на демо-данных" : ""}
+            </div>
+          ))}
+          {a.models[0].limitations[0] && <div className="mt-1 text-ink-3">Ограничение: {a.models[0].limitations[0]}</div>}
+        </div>
+      )}
+      {a.chart && rows.length > 1 && rows.length <= 20 && a.chart.x in rows[0] && (
+        <div className="card card-pad">
+          <BarList
+            items={rows.map((r) => ({ label: String(r[a.chart!.x] ?? "—"), value: Number(r[a.chart!.y] ?? 0) }))}
+            unit={a.columns?.find((c) => c.key === a.chart!.y)?.label}
+            digits={1}
+          />
+        </div>
+      )}
       {rows.length > 0 && a.columns && (
         <div className="card overflow-hidden">
           <div className="scroll-thin overflow-x-auto">
@@ -108,6 +151,16 @@ function Result({ a }: { a: Answer }) {
           </div>
         </div>
       )}
+      {a.links && a.links.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {a.links.map((l) => (
+            <Link key={l.href} href={l.href} className="btn btn-secondary btn-sm">
+              {l.label} →
+            </Link>
+          ))}
+        </div>
+      )}
+      {a.methodology && <div className="text-[12.5px] text-ink-3">Методика: {a.methodology}</div>}
       {(a.notes?.length || a.sql) && (
         <div className="space-y-1.5 text-[12.5px] text-ink-3">
           {a.notes?.map((n) => (
@@ -124,6 +177,18 @@ function Result({ a }: { a: Answer }) {
             </div>
           )}
         </div>
+      )}
+      {a.supported && a.supported.length > 0 && (
+        <details className="text-[12.5px] text-ink-2">
+          <summary className="cursor-pointer text-ink-3">Поддерживаемые запросы ({a.supported.length})</summary>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+            {a.supported.map((x) => (
+              <li key={x.description}>
+                {x.description} — <span className="text-ink-3">«{x.example}»</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {a.suggestions && (
         <div className="flex flex-wrap gap-1.5">
@@ -187,7 +252,7 @@ export default function AssistantPage() {
               </div>
               <h2 className="text-[19px] font-semibold tracking-tight">Спросите о стаде</h2>
               <p className="mx-auto mt-1.5 max-w-md text-[13.5px] text-ink-2">
-                Ассистент выбирает один из проверенных запросов, выполняет его только на чтение с учётом ваших прав и показывает, какие данные использованы. Он не ставит диагнозы и не делает прогнозов.
+                Ассистент выбирает один из проверенных запросов, выполняет его только на чтение с учётом ваших прав и показывает, какие данные, правило или модель использованы. Прогнозы показываются только из развёрнутых проверенных ML-моделей; диагнозов ассистент не ставит.
               </p>
               <div className="mt-6 grid gap-2 text-left sm:grid-cols-2">
                 {status?.suggestions.slice(0, 8).map((s) => (

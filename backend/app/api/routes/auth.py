@@ -22,7 +22,8 @@ from app.models import AuditLog, User
 from app.services.audit import audit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-REFRESH_COOKIE = "boviid_refresh"
+REFRESH_COOKIE = "lactocore_refresh"
+LEGACY_REFRESH_COOKIE = "boviid_refresh"  # pre-rename name: still accepted so existing sessions survive the upgrade
 
 # Brute-force throttle. Failed logins are already written to the audit log, so the counter lives in PostgreSQL
 # and is shared by every API process/replica (an in-memory dict would only protect one worker).
@@ -78,11 +79,15 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 
 
 @router.post("/refresh", summary="Обновить access-токен по refresh-cookie")
-def refresh(response: Response, db: Session = Depends(get_db), boviid_refresh: str | None = Cookie(default=None)):
-    if not boviid_refresh:
+def refresh(response: Response, db: Session = Depends(get_db), lactocore_refresh: str | None = Cookie(default=None),
+            boviid_refresh: str | None = Cookie(default=None)):
+    token = lactocore_refresh or boviid_refresh
+    if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Нет активной сессии")
+    if boviid_refresh:
+        response.delete_cookie(LEGACY_REFRESH_COOKIE, path="/api/auth")  # migrated to the new name below
     try:
-        data = decode_token(boviid_refresh, "refresh")
+        data = decode_token(token, "refresh")
     except jwt.InvalidTokenError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия истекла") from None
     user = db.get(User, int(data["sub"]))
@@ -99,6 +104,7 @@ def logout(response: Response, request: Request, current: CurrentUser = Depends(
     audit(db, current, "auth.logout", "user", current.id, None, client_ip(request))
     db.commit()
     response.delete_cookie(REFRESH_COOKIE, path="/api/auth")
+    response.delete_cookie(LEGACY_REFRESH_COOKIE, path="/api/auth")
     return {"ok": True}
 
 

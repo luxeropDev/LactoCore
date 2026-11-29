@@ -13,7 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { cx, fmtDate, fmtNum } from "@/lib/format";
 
 type Contribution = { feature: string; label: string; value: number | null; reference: number | null; contribution: number; direction: "up" | "down" };
-type Explanation = { method: string; output: string; base_value: number; contributions: Contribution[] };
+type Explanation = { method: string; output: string; base_value: number; contributions: Contribution[]; warning?: string };
 type Pred = { id: number; model: string; version: number | null; as_of: string; target_date: string | null; value: number; lower: number | null; upper: number | null; flagged: boolean; explanation: Explanation; data_origin: string | null };
 type ModelInfo = { title: string; deployed: boolean; model?: { version: number; data_origin: string | null; threshold: { score: number; rule: string } | null; metrics: Record<string, any> | null }; latest?: Pred | null }; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Resp = {
@@ -167,6 +167,7 @@ function Contributions({ e, unit }: { e: Explanation; unit: string }) {
   return (
     <details className="mt-3" open>
       <summary className="cursor-pointer text-[12px] font-medium text-ink-2">Почему такая оценка</summary>
+      {e.warning && <div className="mt-2 rounded-lg bg-warn-soft px-2.5 py-1.5 text-[11.5px] text-warn">{e.warning}</div>}
       <ul className="mt-2 space-y-1.5">
         {items.map((c) => (
           <li key={c.feature} className="text-[12px]">

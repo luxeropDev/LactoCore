@@ -26,6 +26,7 @@ import { useTheme } from "@/lib/theme";
 import type { RegistryRow } from "@/lib/types";
 import { StatusPill } from "../ui/Badges";
 import { Brand } from "./Brand";
+import { InitBanner } from "./InitBanner";
 import { NAV } from "./nav";
 
 function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void }) {
@@ -355,7 +356,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)), []);
   useEffect(() => {
     try {
-      setCollapsed(localStorage.getItem("boviid-sidebar") === "1");
+      setCollapsed((localStorage.getItem("lactocore-sidebar") ?? localStorage.getItem("boviid-sidebar")) === "1");
     } catch {
       /* ignore */
     }
@@ -375,7 +376,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const toggle = () => {
     setCollapsed((c) => {
       try {
-        localStorage.setItem("boviid-sidebar", c ? "0" : "1");
+        localStorage.setItem("lactocore-sidebar", c ? "0" : "1");
       } catch {
         /* ignore */
       }
@@ -432,6 +433,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-line-soft px-4 py-1 text-center text-[11.5px] text-warn md:hidden">Демо-данные · синтетический набор</div>
           )}
         </header>
+        <InitBanner />
         <main className="mx-auto w-full max-w-[1480px] px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">{children}</main>
       </div>
       {/* mobile bottom navigation for the most frequent tasks */}

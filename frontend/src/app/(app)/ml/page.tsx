@@ -339,6 +339,28 @@ function Metrics({ m }: { m: MLModelT }) {
           good={x.interval?.reliable}
           hint="цель ≈ 80%"
         />
+        {x.interval?.pinball_loss && (
+          <Metric
+            label="Pinball loss P10/P90"
+            value={fmtNum(x.interval.pinball_loss.model, 3)}
+            base={`базовый интервал: ${fmtNum(x.interval.pinball_loss.baseline_naive_residual_quantiles, 3)} · покрытие ${Math.round((x.interval.baseline_coverage_test || 0) * 100)}%`}
+            good={x.interval.pinball_loss.model <= x.interval.pinball_loss.baseline_naive_residual_quantiles}
+          />
+        )}
+        {x.interval?.quantile_crossing_share != null && (
+          <Metric label="Пересечение квантилей" value={`${fmtNum(x.interval.quantile_crossing_share * 100, 1)}%`} base="P10 > прогноза или прогноз > P90 до упорядочивания" />
+        )}
+        {x.segments?.horizon?.length > 0 && (
+          <div className="col-span-2 rounded-xl border border-line px-3 py-2 text-[12px] text-ink-2">
+            <div className="mb-1 font-medium text-ink">Ошибка по горизонту прогноза (MAE, кг)</div>
+            {(x.segments.horizon as { segment: string; n: number; mae: number; baseline_mae: number; coverage: number }[]).map((h) => (
+              <div key={h.segment} className="tnum">
+                {h.segment}: {fmtNum(h.mae, 2)} (наивный {fmtNum(h.baseline_mae, 2)}) · покрытие {Math.round(h.coverage * 100)}% · n={h.n}
+              </div>
+            ))}
+          </div>
+        )}
+        {x.point_forecast && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-2">Точечный прогноз: {x.point_forecast}.</div>}
       </div>
     );
   if (m.name === "udder_risk")
@@ -348,6 +370,15 @@ function Metrics({ m }: { m: MLModelT }) {
         <Metric label="Против «стадии лактации»" value={fmtNum(x.baseline_stage_only?.roc_auc, 3)} base="AUC базовой модели" />
         <Metric label="PR-AUC" value={fmtNum(x.test?.pr_auc, 3)} base={`доля случаев ${fmtNum((x.test?.prevalence || 0) * 100, 1)}%`} />
         <Metric label="Точность в топ-5%" value={x.test ? `${Math.round(x.test.precision_at_threshold * 100)}%` : "—"} base={`лифт ×${fmtNum(x.test?.lift_at_threshold, 1)}`} />
+        {x.baseline_vet_history && (
+          <Metric
+            label="Против «истории ветзаписей»"
+            value={fmtNum(x.baseline_vet_history.roc_auc, 3)}
+            base="AUC без показателей молока"
+            good={x.test?.roc_auc - x.baseline_vet_history.roc_auc >= 0.02}
+          />
+        )}
+        {x.label_source && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-3">Метки: {x.label_source}.</div>}
       </div>
     );
   const inj = x.synthetic_injection;
@@ -357,6 +388,14 @@ function Metrics({ m }: { m: MLModelT }) {
         <Metric label="Срабатываний на отложенных строках" value={x.holdout_flag_rate != null ? `${fmtNum(x.holdout_flag_rate * 100, 2)}%` : "—"} base="ожидается ≈ 1% (порог 99-й перцентиль)" />
         <Metric label="Точность объяснения (R²)" value={fmtNum(x.surrogate_fidelity_r2, 3)} base="суррогат TreeSHAP vs оценка IF" />
         <Metric label="Найдено синтетических" value={inj ? `${Math.round(inj.mean_recall * 100)}%` : "—"} base="SYNTHETIC-проверка" />
+        {x.surrogate_agreement && (
+          <Metric
+            label="Суррогат на отмеченных строках"
+            value={x.surrogate_agreement.surrogate_recall_on_flagged != null ? `${Math.round(x.surrogate_agreement.surrogate_recall_on_flagged * 100)}%` : "—"}
+            base={`совпадение с детектором · n=${x.surrogate_agreement.flagged_by_detector}${x.explanation_reliable === false ? " · объяснения приблизительные" : ""}`}
+            good={x.explanation_reliable}
+          />
+        )}
       </div>
       {inj && (
         <div className="rounded-xl border border-dashed border-warn/40 px-3 py-2 text-[12px] text-ink-2">

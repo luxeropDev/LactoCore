@@ -53,14 +53,18 @@ def recover_interrupted_imports() -> None:
     """
     from datetime import UTC, datetime
 
-    from sqlalchemy import update
+    from sqlalchemy import select, update
 
     from app.db.session import SessionLocal
-    from app.models import ImportJob
+    from app.models import BackgroundJob, ImportJob
 
     try:
         with SessionLocal() as db:
-            n = db.execute(update(ImportJob).where(ImportJob.status.in_(["running", "queued"]))
+            cond = ImportJob.status.in_(["running", "queued"])
+            # the first-start import runs in the worker process, not here: leave it alone while its job is active
+            if db.scalar(select(BackgroundJob.id).where(BackgroundJob.kind == "seed.import", BackgroundJob.status.in_(["queued", "running"])).limit(1)):
+                cond = cond & (ImportJob.username != "system")
+            n = db.execute(update(ImportJob).where(cond)
                            .values(status="failed", stage="Прервано", finished_at=datetime.now(UTC),
                                    error="Импорт прерван перезапуском сервера. Данные не записаны; запустите импорт повторно.")).rowcount
             db.commit()
@@ -110,8 +114,15 @@ for r in (auth.router, merge.router, animals.router, animals.dict_router, events
     app.include_router(r)
 
 
-@app.get("/api/health", tags=["system"])
+@app.get("/api/health", tags=["system"], summary="Liveness: процесс API работает и база данных отвечает")
 def health():
     with engine.connect() as c:
         c.execute(text("select 1"))
     return {"status": "ok"}
+
+
+@app.get("/api/health/ready", tags=["system"], summary="Готовность по компонентам: БД, миграции, worker, первичные данные, ML")
+def ready():
+    from app.services.readiness import readiness
+
+    return readiness()

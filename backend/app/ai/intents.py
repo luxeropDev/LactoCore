@@ -11,7 +11,7 @@ The compiled SQL is returned to the user for transparency.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
@@ -122,7 +122,10 @@ class NoParam(BaseModel):
 
 @dataclass
 class Ctx:
-    as_of: date
+    as_of: date                                         # last data date
+    today: date | None = None                           # operational "today" (= as_of for a demo dataset)
+    models: dict[str, Any] = field(default_factory=dict)  # deployed MLModel per name (only for ML intents)
+    rules: dict[str, Any] = field(default_factory=dict)   # farm task rules (reproduction timings)
 
 
 @dataclass
@@ -131,9 +134,17 @@ class Intent:
     description: str
     params: type[BaseModel]
     permission: P
-    build: Callable[[Any, Ctx], tuple[Select, list[dict], str, list[str]]]
+    build: Callable[[Any, Ctx], tuple[Select, list[dict], str, list[str]]] | None
     examples: list[str]
     tables: list[str]
+    # answer metadata (shown to the user): what the result is based on and how it is computed
+    basis: str = "data"            # data (records as stored) | rule (deterministic rule over records) | ml (deployed model output)
+    methodology: str | None = None
+    chart: dict | None = None      # {"type": "bar", "x": <column key>, "y": <column key>}
+    links: list[dict] = field(default_factory=list)  # [{"label", "href"}] — where to continue in LactoCore
+    requires_model: str | None = None  # ML intents: model name, or "any"; no deployed model → honest "no model" answer
+    post: Callable[[list[dict], Any], list[dict]] | None = None  # pure row transformation (rows, ctx) → rows
+    service: Callable[..., tuple[list[dict], list[dict], str, list[str]]] | None = None  # read-only service call instead of SQL
 
 
 def _animal_cols():
@@ -452,3 +463,7 @@ def catalog_for_llm(perms: set[str]) -> list[dict]:
                         "examples": i.examples})
     return out
 
+
+
+# extended analytical intents (registered into CATALOG on import)
+from app.ai import intents_ext as _ext  # noqa: E402,F401

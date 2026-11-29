@@ -44,9 +44,9 @@ def herd_report(request: Request, fmt: Literal["pdf", "xlsx"] = "pdf", db: Sessi
     db.commit()
     k = d["kpis"]
     if fmt == "xlsx":
-        return tabular_response("boviid-herd", ["Показатель", "Голов"], [["Активное поголовье", k["active"]], ["Дойные коровы", k["dairy_cows"]],
+        return tabular_response("lactocore-herd", ["Показатель", "Голов"], [["Активное поголовье", k["active"]], ["Дойные коровы", k["dairy_cows"]],
                                                                          ["Тёлки", k["heifers"]], ["Телята", k["calves"]], ["", ""]] + rows, "xlsx")
-    return _pdf("boviid-herd", build_table_pdf(
+    return _pdf("lactocore-herd", build_table_pdf(
         "Структура стада", f"{get_settings().farm_name} · данные на {date.fromisoformat(d['as_of']):%d.%m.%Y}", ["Группа / статус", "Голов"], rows, [130, 50],
         [f"Активное поголовье: {k['active']}; дойные коровы: {k['dairy_cows']}; тёлки: {k['heifers']}; телята: {k['calves']}; в госпитале: {k['hospital']}."]
         + (["Отчёт сформирован на демонстрационных данных."] if d["dataset"]["is_demo"] else [])))
@@ -59,8 +59,8 @@ def productivity_report(fmt: Literal["pdf", "xlsx"] = "pdf", months: int = Query
     headers = ["Месяц", "Доек", "Коров", "Ср. удой, кг", "Жир, %", "Белок, %", "СОМК, тыс./мл", "Доля СОМК > 200, %"]
     rows = [[r["month"], r["tests"], r["cows"], r["avg_milk"], r["avg_fat"], r["avg_protein"], r["avg_scc"], r["share_scc_over_200"]] for r in data]
     if fmt == "xlsx":
-        return tabular_response("boviid-productivity", headers, rows, "xlsx")
-    return _pdf("boviid-productivity", build_table_pdf("Продуктивность стада", f"Контрольные дойки за {months} мес.", headers, rows,
+        return tabular_response("lactocore-productivity", headers, rows, "xlsx")
+    return _pdf("lactocore-productivity", build_table_pdf("Продуктивность стада", f"Контрольные дойки за {months} мес.", headers, rows,
                                                        [22, 16, 16, 24, 20, 20, 30, 32], ["Недопустимые значения исключены из средних."]))
 
 
@@ -71,8 +71,8 @@ def vet_report(fmt: Literal["pdf", "xlsx"] = "pdf", year: int | None = None, db:
     headers = ["Диагноз", "Случаев"]
     rows = [[x["diagnosis"], x["count"]] for x in a["top_diagnoses"]] + [["", ""]] + [[f"Категория: {x['label']}", x["count"]] for x in a["by_category"]]
     if fmt == "xlsx":
-        return tabular_response("boviid-veterinary", headers, rows, "xlsx")
-    return _pdf("boviid-veterinary", build_table_pdf("Ветеринарный отчёт", f"{'За ' + str(year) + ' год' if year else 'За весь период'}", headers, rows, [130, 50]))
+        return tabular_response("lactocore-veterinary", headers, rows, "xlsx")
+    return _pdf("lactocore-veterinary", build_table_pdf("Ветеринарный отчёт", f"{'За ' + str(year) + ' год' if year else 'За весь период'}", headers, rows, [130, 50]))
 
 
 @reports.get("/screening", summary="Отчёт скрининга (объяснимые правила)")
@@ -82,8 +82,8 @@ def screening_report(fmt: Literal["pdf", "xlsx"] = "pdf", db: Session = Depends(
     rows = [[i["animal"]["inventory_number"], i["animal"]["name"], i["animal"]["group"], i["score"], {"high": "высокий", "medium": "средний"}[i["level"]],
              "; ".join(f"{c['label']} ({c['evidence']})" for c in i["contributions"])] for i in r["items"] if i["animal"]]
     if fmt == "xlsx":
-        return tabular_response("boviid-screening", headers, rows, "xlsx")
-    return _pdf("boviid-screening", build_table_pdf("Скрининг вымени и продуктивности", f"{r['version']} · последняя дойка {r['as_of']}", headers, rows,
+        return tabular_response("lactocore-screening", headers, rows, "xlsx")
+    return _pdf("lactocore-screening", build_table_pdf("Скрининг вымени и продуктивности", f"{r['version']} · последняя дойка {r['as_of']}", headers, rows,
                                                     [16, 22, 24, 12, 16, 90], [r["disclaimer"]]))
 
 
@@ -97,8 +97,8 @@ def dq_report(fmt: Literal["pdf", "xlsx"] = "pdf", db: Session = Depends(get_db)
         .group_by(Anomaly.category, Anomaly.code).order_by(Anomaly.category, func.count().desc()))]
     headers = ["Категория", "Проблема", "Важность", "Открыто"]
     if fmt == "xlsx":
-        return tabular_response("boviid-data-quality-summary", headers, rows, "xlsx")
-    return _pdf("boviid-data-quality", build_table_pdf("Качество данных", "Открытые замечания по категориям", headers, rows, [34, 100, 22, 24]))
+        return tabular_response("lactocore-data-quality-summary", headers, rows, "xlsx")
+    return _pdf("lactocore-data-quality", build_table_pdf("Качество данных", "Открытые замечания по категориям", headers, rows, [34, 100, 22, 24]))
 
 
 # ============================================================================ AI

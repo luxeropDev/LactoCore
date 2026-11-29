@@ -19,7 +19,7 @@ export const viewport: Viewport = {
 };
 
 // Dark is the default; "system" follows the OS. Applied before first paint to avoid a flash.
-const themeScript = `(function(){var t='dark';try{t=localStorage.getItem('boviid-theme')||'dark'}catch(e){}if(t!=='light'&&t!=='dark'&&t!=='system')t='dark';document.documentElement.setAttribute('data-theme',t)})()`;
+const themeScript = `(function(){var t='dark';try{t=localStorage.getItem('lactocore-theme')||localStorage.getItem('boviid-theme')||'dark'}catch(e){}if(t!=='light'&&t!=='dark'&&t!=='system')t='dark';document.documentElement.setAttribute('data-theme',t)})()`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

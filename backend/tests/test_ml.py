@@ -148,3 +148,70 @@ def test_curve_is_estimated_from_given_rows_only(synth):
     e = c.expected(pd.Series([1, 2, 5, None]), pd.Series([30, 30, 30, 30]))
     assert e.shape == (4,) and not np.isnan(e).any()
     assert F.Curve.from_dict(c.to_dict()).table == c.table
+
+
+# ---------------------------------------------------------------------------------------------- phase 3 audit checks
+
+def test_forecast_interval_is_evaluated_as_displayed(synth):
+    *_, base = synth
+    r = T.train_forecast(base, seed=4)
+    iv = r.metrics["interval"]
+    assert {"coverage_test_raw_quantiles", "quantile_crossing_share", "pinball_loss", "baseline_coverage_test"} <= set(iv)
+    assert 0 <= iv["quantile_crossing_share"] <= 1
+    assert iv["reliable"] == (0.72 <= iv["coverage_test"] <= 0.88 and iv["pinball_loss"]["model"] <= iv["pinball_loss"]["baseline_naive_residual_quantiles"])
+    assert r.metrics["segments"]["horizon"], "horizon-specific errors must be reported"
+    # displayed interval always contains the point forecast, even when quantile models cross
+    point = np.array([10.0, 10.0, 10.0])
+    lo, hi = T.display_interval(point, np.array([8.0, 11.0, 9.0]), np.array([12.0, 13.0, 9.5]))
+    assert (lo <= point).all() and (hi >= point).all() and (lo <= hi).all()
+
+
+def test_pinball_loss_matches_definition():
+    y = np.array([1.0, 2.0, 3.0])
+    q = np.array([2.0, 2.0, 2.0])
+    # alpha=0.1: under-prediction (y>q) costs 0.1, over-prediction costs 0.9
+    assert abs(T.pinball(y, q, 0.1) - (0.9 * 1 + 0 + 0.1 * 1) / 3) < 1e-12
+
+
+def test_risk_model_without_milk_signal_fails_history_baseline_gate():
+    """Labels unrelated to milk indicators: the model may still look 'good' from vet history alone — the gate must say no."""
+    milk, animals, vet = synthetic.generate(600, seed=11, mastitis_signal=False)
+    r = T.train_risk(F.build_base(milk, animals, vet))
+    assert "baseline_vet_history" in r.metrics and "мастит" in r.metrics["label_source"]
+    assert not r.gate["passed"]
+
+
+def test_anomaly_surrogate_agreement_reported(synth):
+    *_, base = synth
+    r = T.train_anomaly(base, seed=2)
+    ag = r.metrics["surrogate_agreement"]
+    assert {"surrogate_recall_on_flagged", "surrogate_precision", "spearman"} <= set(ag)
+    assert r.payload["explanation_reliable"] == r.metrics["explanation_reliable"]
+    assert r.metrics["surrogate_training_rows"] > len(base) * 0.5
+
+
+def test_classifier_shap_adds_up_to_logit_and_uses_own_row(synth):
+    milk, animals, vet = synthetic.generate(600, seed=11, mastitis_signal=True)
+    b = F.build_base(milk, animals, vet)
+    r = T.train_risk(b)
+    X = F.add_curve_features(b.tail(40), F.Curve.from_dict(r.payload["curve"]), horizon_days=0)
+    feats = r.payload["features"]
+    contrib, base_v = explain.tree_shap(r.payload["model"], X[feats])
+    raw = r.payload["model"].predict(X[feats], raw_score=True)
+    assert np.allclose(contrib.sum(axis=1) + base_v, raw, atol=1e-6)
+    for i in (0, 17, 39):
+        loc = explain.local(feats, X.iloc[i], contrib[i], base_v[i], top=len(feats))
+        for c in loc["contributions"]:
+            v = X.iloc[i][c["feature"]]
+            assert (c["value"] is None and pd.isna(v)) or abs(c["value"] - float(v)) < 1e-3, "explanation must use this row's values"
+
+
+def test_missing_artifact_raises_registry_error(tmp_path):
+    from app.ml import registry
+    from app.models import MLModel
+
+    m = MLModel(id=987655, name="yield_forecast", version=9, artifact_path=str(tmp_path / "nope.joblib"), artifact_sha256="0" * 64)
+    with pytest.raises(registry.RegistryError):
+        registry.load_artifact(m)
+    with pytest.raises(registry.RegistryError):
+        registry.load_artifact(MLModel(id=987656, name="yield_forecast", version=1))

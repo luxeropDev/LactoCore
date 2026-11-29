@@ -162,18 +162,18 @@ def build_passport_pdf(p: dict[str, Any]) -> bytes:
         canvas.saveState()
         canvas.setFont("Noto", 7)
         canvas.setFillColor(MUTED)
-        canvas.drawString(15 * mm, 10 * mm, f"BoviID · Цифровой паспорт КРС · {a.get('inzh') or a.get('inzh_raw') or 'ИНЖ не указан'} · сформирован {generated}")
+        canvas.drawString(15 * mm, 10 * mm, f"LactoCore · Цифровой паспорт КРС · {a.get('inzh') or a.get('inzh_raw') or 'ИНЖ не указан'} · сформирован {generated}")
         canvas.drawRightString(195 * mm, 10 * mm, f"стр. {doc.page}")
         canvas.setStrokeColor(LINE)
         canvas.line(15 * mm, 13 * mm, 195 * mm, 13 * mm)
         canvas.restoreState()
 
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=18 * mm,
-                            title=f"Паспорт животного {a.get('inzh') or a.get('inventory_number')}", author="BoviID")
+                            title=f"Паспорт животного {a.get('inzh') or a.get('inventory_number')}", author="LactoCore")
     story: list[Any] = []
     qr = Image(io.BytesIO(qr_png(p["verify_url"], 6)), width=30 * mm, height=30 * mm)
     head = Table([[
-        [Paragraph("BoviID", st["brand"]), Spacer(1, 3), Paragraph(_esc(a.get("name") or "Без клички"), st["title"]),
+        [Paragraph("LactoCore", st["brand"]), Spacer(1, 3), Paragraph(_esc(a.get("name") or "Без клички"), st["title"]),
          Paragraph(f"ИНЖ {_esc(a.get('inzh') or a.get('inzh_raw'))} · инв. № {_esc(a.get('inventory_number'))} · {_esc(a.get('status_label'))}", st["sub"]),
          Spacer(1, 2), Paragraph(_esc(p.get("farm")), st["small"])],
         [qr, Paragraph("Проверка подлинности", st["small"])],
@@ -250,7 +250,7 @@ def build_passport_pdf(p: dict[str, Any]) -> bytes:
                             [[_fmt(x["date"]), x["type_label"], x["reason"], x["destination"], x["weight_kg"]] for x in p["departures"]],
                             [20 * mm, 26 * mm, 50 * mm, 60 * mm, 24 * mm]))
     story += [Spacer(1, 10), Paragraph(
-        f"Документ сформирован системой BoviID {generated}. Сведения приведены по данным учёта фермы; пропуски в исходных записях не восполняются. "
+        f"Документ сформирован системой LactoCore {generated}. Сведения приведены по данным учёта фермы; пропуски в исходных записях не восполняются. "
         f"QR-код ведёт на страницу проверки с ограниченным набором данных: {p['verify_url']}", st["small"])]
     doc.build(story, onFirstPage=on_page, onLaterPages=on_page)
     return buf.getvalue()
@@ -266,12 +266,12 @@ def build_table_pdf(title: str, subtitle: str, headers: list[str], rows: list[li
         canvas.saveState()
         canvas.setFont("Noto", 7)
         canvas.setFillColor(MUTED)
-        canvas.drawString(15 * mm, 10 * mm, f"BoviID · {title} · {generated}")
+        canvas.drawString(15 * mm, 10 * mm, f"LactoCore · {title} · {generated}")
         canvas.drawRightString(195 * mm, 10 * mm, f"стр. {doc.page}")
         canvas.restoreState()
 
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=18 * mm, title=title, author="BoviID")
-    story: list[Any] = [Paragraph("BoviID", st["brand"]), Spacer(1, 2), Paragraph(_esc(title), st["title"]), Paragraph(_esc(subtitle), st["sub"]), Spacer(1, 8)]
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=18 * mm, title=title, author="LactoCore")
+    story: list[Any] = [Paragraph("LactoCore", st["brand"]), Spacer(1, 2), Paragraph(_esc(title), st["title"]), Paragraph(_esc(subtitle), st["sub"]), Spacer(1, 8)]
     for n in notes or []:
         story.append(Paragraph(_esc(n), st["small"]))
     story.append(Spacer(1, 4))

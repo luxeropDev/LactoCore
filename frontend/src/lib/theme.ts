@@ -4,16 +4,17 @@ import { useEffect, useState } from "react";
 
 /**
  * Single theme system for the whole app: <html data-theme="light|dark|system">, CSS variables in
- * globals.css, preference in localStorage. The storage key keeps its legacy name so existing users
- * keep their choice. layout.tsx applies it before first paint (no flash of the wrong theme).
+ * globals.css, preference in localStorage. The pre-rename key («boviid-theme») is still read so existing
+ * users keep their choice. layout.tsx applies it before first paint (no flash of the wrong theme).
  */
 export type Theme = "light" | "dark" | "system";
-export const THEME_KEY = "boviid-theme";
+export const THEME_KEY = "lactocore-theme";
+export const LEGACY_THEME_KEY = "boviid-theme";
 const EVENT = "lactocore-theme";
 
 function read(): Theme {
   try {
-    const t = localStorage.getItem(THEME_KEY);
+    const t = localStorage.getItem(THEME_KEY) ?? localStorage.getItem(LEGACY_THEME_KEY);
     return t === "light" || t === "dark" || t === "system" ? t : "dark";
   } catch {
     return "dark";
@@ -43,7 +44,7 @@ export function useTheme() {
     syncMeta(read());
     const on = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
     const storage = (e: StorageEvent) => {
-      if (e.key === THEME_KEY) {
+      if (e.key === THEME_KEY || e.key === LEGACY_THEME_KEY) {
         const t = read();
         document.documentElement.setAttribute("data-theme", t);
         setTheme(t);
