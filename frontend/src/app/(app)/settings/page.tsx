@@ -2,6 +2,7 @@
 
 import { Check, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ProviderSettings } from "@/components/assistant/ProviderSettings";
 import { Pill } from "@/components/ui/Badges";
 import { Field } from "@/components/ui/Dialog";
 import { ErrorState, PageHeader, Skeleton } from "@/components/ui/States";
@@ -18,7 +19,7 @@ type S = {
   identifiers: { inzh_pattern: string; rules: string[] };
   import: { max_upload_mb: number; sheets: string[]; date_formats: string[]; idempotency: string };
   dictionaries: { groups: { code: string; name: string; category: string; patterns: string[] }[]; breeds: { code: string; name: string; aliases: string[] }[]; statuses: Record<string, string> };
-  ai: { provider: string; model: string | null; enabled: boolean; key_configured: boolean; query_timeout_ms: number; max_rows: number; note: string };
+  ai: { mode: string; provider_model: string | null; source: string; query_timeout_ms: number; max_rows: number; note: string };
   roles: { code: string; label: string; permissions: string[] }[];
   can_edit: boolean;
 };
@@ -197,14 +198,7 @@ export default function SettingsPage() {
             <div>{data.import.idempotency}</div>
           </div>
         ) : tab === "ai" ? (
-          <div className="card card-pad max-w-3xl space-y-3 text-[13.5px]">
-            <div className="flex items-center gap-2">
-              Статус: <Pill tone={data.ai.enabled ? "ok" : "neutral"}>{data.ai.enabled ? `Подключено: ${data.ai.provider} · ${data.ai.model}` : "Внешняя LLM не подключена — используется встроенный разбор запросов"}</Pill>
-            </div>
-            <div>Провайдер: {data.ai.provider} · ключ {data.ai.key_configured ? "задан" : "не задан"}</div>
-            <div>Тайм-аут запроса к БД: {data.ai.query_timeout_ms} мс · лимит строк: {data.ai.max_rows}</div>
-            <p className="text-ink-2">{data.ai.note}</p>
-          </div>
+          <ProviderSettings canEdit={can("settings:write")} summary={data.ai} />
         ) : (
           <div className="space-y-4">
             <div className="grid gap-4 lg:grid-cols-2">

@@ -41,6 +41,8 @@ services:
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_DATABASE_URL: ${AI_DATABASE_URL:-}
+      AI_SECRETS_KEY: ${AI_SECRETS_KEY:-}
+      AI_PROVIDER_ALLOWED_HOSTS: ${AI_PROVIDER_ALLOWED_HOSTS:-}
       # Local ML: versioned model artifacts live in the "ml" volume (back it up together with the database)
       ML_ARTIFACT_DIR: /app/data/ml
       # Queue one training job after the first import (runs in the worker; deploys only models that pass the quality gate)

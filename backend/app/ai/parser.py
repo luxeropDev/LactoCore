@@ -96,7 +96,7 @@ def parse(question: str, as_of: date) -> tuple[str, dict] | None:
         return "departures", {"type": "culled", "year": year}
     if re.search(r"продан|продаж|реализ", t):
         return "departures", {"type": "sold", "year": year}
-    if re.search(r"пал[аио]?\b|падеж|погиб", t):
+    if re.search(r"\bпал[аио]?\b|падеж|погиб", t):
         return "departures", {"type": "dead", "year": year}
     if re.search(r"выбыл|выбыти", t):
         return "departures", {"type": None, "year": year}

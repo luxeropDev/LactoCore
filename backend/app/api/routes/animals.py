@@ -143,7 +143,7 @@ def tabular_response(name: str, headers: list[str], data: list[list], fmt: str):
         w = csv.writer(buf, delimiter=";")
         w.writerow(headers)
         w.writerows(data)
-        return Response(("﻿" + buf.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8",
+        return Response(("" + buf.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill

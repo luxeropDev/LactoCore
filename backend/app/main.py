@@ -11,6 +11,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.routes import (
+    ai,
     animals,
     anomalies,
     auth,
@@ -110,7 +111,7 @@ async def unhandled(_: Request, exc: Exception):
 
 
 for r in (auth.router, merge.router, animals.router, animals.dict_router, events.router, herd.router, anomalies.router, identity.router,
-          imports.router, ml.router, ml.jobs_router, tasks.router, misc.reports, misc.ai, misc.audit_router, misc.settings_router, misc.public):
+          imports.router, ml.router, ml.jobs_router, tasks.router, misc.reports, ai.router, misc.audit_router, misc.settings_router, misc.public):
     app.include_router(r)
 
 

@@ -66,6 +66,15 @@ class Settings(BaseSettings):
     ai_max_rows: int = 200
     # Optional: connection string of a database role that only has SELECT on business tables.
     ai_database_url: str | None = None
+    # Phase 4: optional external provider configured from the UI. The API key is stored encrypted (Fernet) with this
+    # key; without it, keys can only come from AI_API_KEY in the environment. Generate with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    ai_secrets_key: str | None = None
+    # Hosts on private networks that may be used as provider endpoints (e.g. a self-hosted model server); everything
+    # else must resolve to public addresses over HTTPS (SSRF protection). Comma-separated host names.
+    ai_provider_allowed_hosts: str = ""
+    ai_rate_per_minute: int = 30
+    ai_rate_per_hour: int = 400
 
     @property
     def is_production(self) -> bool:

@@ -1,289 +1,203 @@
 "use client";
 
-import { ArrowUp, Code2, Download, Info, Loader2, Lock, Sparkles } from "lucide-react";
+import { ArrowUp, Cpu, Eraser, Globe, Layers, MessageSquarePlus, Trash2, Wheat } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { BarList } from "@/components/charts/Charts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AssistantMessage } from "@/components/assistant/AssistantMessage";
+import type { Answer, ConversationRow, ConversationView, Msg, Status } from "@/components/assistant/types";
 import { Pill } from "@/components/ui/Badges";
 import { useApi } from "@/hooks/useApi";
 import { api, ApiError } from "@/lib/api";
-import { cx, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 
-type Answer = {
-  status: "ok" | "not_understood" | "forbidden" | "invalid_params" | "no_model" | "refused_action" | "timeout" | "db_error" | "error";
-  engine: string;
-  intent?: string;
-  intent_description?: string;
-  params?: Record<string, unknown>;
-  title?: string;
-  answer: string;
-  columns?: { key: string; label: string; type?: string }[];
-  rows?: Record<string, unknown>[];
-  row_count?: number;
-  truncated?: boolean;
-  sql?: string;
-  tables?: string[];
-  notes?: string[];
-  suggestions?: string[];
-  supported?: { description: string; example: string }[];
-  duration_ms?: number;
-  basis?: "data" | "rule" | "ml";
-  methodology?: string | null;
-  chart?: { type: "bar"; x: string; y: string } | null;
-  links?: { label: string; href: string }[];
-  period?: string | null;
-  source?: { tables: string[]; data_origin: string; data_as_of: string };
-  models?: { name: string; title: string; version: number; data_origin: string | null; trained_at: string | null; limitations: string[] }[] | null;
-};
+let seq = 0;
+const nid = () => `m${++seq}`;
 
-const BASIS: Record<string, { label: string; tone: "neutral" | "info" | "accent" }> = {
-  data: { label: "Данные учёта", tone: "neutral" },
-  rule: { label: "Правило (не ML)", tone: "info" },
-  ml: { label: "ML-модель", tone: "accent" },
-};
-type Msg = { role: "user" | "assistant"; text?: string; answer?: Answer; error?: string };
-type Status = { llm_enabled: boolean; provider: string | null; model: string | null; fallback: string; suggestions: string[]; intents: { name: string; description: string; allowed: boolean; examples: string[] }[] };
-
-function exportCsv(a: Answer) {
-  if (!a.columns || !a.rows) return;
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [a.columns.map((c) => esc(c.label)).join(";"), ...a.rows.map((r) => a.columns!.map((c) => esc(r[c.key])).join(";"))];
-  const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const el = document.createElement("a");
-  el.href = url;
-  el.download = `lactocore-${a.intent}.csv`;
-  el.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-function Result({ a }: { a: Answer }) {
-  const [sql, setSql] = useState(false);
-  const [all, setAll] = useState(false);
-  const rows = a.rows || [];
-  const shown = all ? rows : rows.slice(0, 12);
+function ModeBadge({ s }: { s: Status | null }) {
+  if (!s) return null;
+  if (s.mode.active === "local")
+    return (
+      <Pill tone="neutral" title="Разбор вопроса, запросы к базе и формулировка ответа выполняются на сервере фермы. Данные не покидают систему.">
+        <Cpu size={11} className="mr-1 inline" /> Локальный режим
+      </Pill>
+    );
+  const shared = Object.entries(s.mode.share || {})
+    .filter(([, v]) => v)
+    .map(([k]) => ({ question: "вопрос", aggregates: "агрегаты", records: "записи животных" })[k as "question"]);
   return (
-    <div className="w-full max-w-[880px] space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Pill tone={a.status === "ok" ? "accent" : a.status === "forbidden" || a.status === "refused_action" ? "warn" : "neutral"}>{a.engine.startsWith("llm") ? `LLM · ${a.engine.slice(4)}` : "Встроенные правила"}</Pill>
-        {a.intent_description && <span className="text-[12px] text-ink-3">Запрос: {a.intent_description}</span>}
-        {a.duration_ms != null && <span className="tnum text-[12px] text-ink-3">· {a.duration_ms} мс</span>}
-      </div>
-      <div className="text-[14.5px] leading-relaxed">
-        {(a.status === "forbidden" || a.status === "refused_action") && <Lock size={14} className="mr-1.5 inline text-warn" />}
-        {a.answer}
-      </div>
-      {(a.basis || a.period || a.source) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
-          {a.basis && <Pill tone={BASIS[a.basis].tone}>{BASIS[a.basis].label}</Pill>}
-          {a.period && <span>Период: {a.period}</span>}
-          {a.source && <span>Источник: {a.source.data_origin}</span>}
-        </div>
-      )}
-      {a.models && a.models.length > 0 && (
-        <div className="rounded-xl border border-line px-3 py-2 text-[12px] text-ink-2">
-          {a.models.map((m) => (
-            <div key={m.name}>
-              <span className="font-medium text-ink">{m.title}</span> · версия {m.version}
-              {m.trained_at ? ` · обучена ${fmtDateTime(m.trained_at)}` : ""}
-              {m.data_origin && m.data_origin !== "real" ? " · обучена на демо-данных" : ""}
-            </div>
-          ))}
-          {a.models[0].limitations[0] && <div className="mt-1 text-ink-3">Ограничение: {a.models[0].limitations[0]}</div>}
-        </div>
-      )}
-      {a.chart && rows.length > 1 && rows.length <= 20 && a.chart.x in rows[0] && (
-        <div className="card card-pad">
-          <BarList
-            items={rows.map((r) => ({ label: String(r[a.chart!.x] ?? "—"), value: Number(r[a.chart!.y] ?? 0) }))}
-            unit={a.columns?.find((c) => c.key === a.chart!.y)?.label}
-            digits={1}
-          />
-        </div>
-      )}
-      {rows.length > 0 && a.columns && (
-        <div className="card overflow-hidden">
-          <div className="scroll-thin overflow-x-auto">
-            <table className="table dense">
-              <thead>
-                <tr>
-                  {a.columns.map((c) => (
-                    <th key={c.key}>{c.label}</th>
-                  ))}
-                  {"animal_id" in rows[0] && <th />}
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((r, i) => (
-                  <tr key={i}>
-                    {a.columns!.map((c) => (
-                      <td key={c.key} className="tnum">
-                        {c.type === "date" ? fmtDate(r[c.key] as string) : typeof r[c.key] === "number" ? fmtNum(r[c.key] as number, Number.isInteger(r[c.key]) ? 0 : 1) : String(r[c.key] ?? "—")}
-                      </td>
-                    ))}
-                    {"animal_id" in r && (
-                      <td>
-                        <Link href={`/animals/${r.animal_id}`} className="text-[12.5px] text-accent hover:underline">
-                          Паспорт →
-                        </Link>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-2 text-[12.5px] text-ink-3">
-            <span>
-              {rows.length}
-              {a.truncated ? "+ (ограничено)" : ""} строк
-            </span>
-            <span className="flex gap-1.5">
-              {rows.length > 12 && (
-                <button className="btn btn-ghost btn-sm" onClick={() => setAll((x) => !x)}>
-                  {all ? "Свернуть" : "Показать все"}
-                </button>
-              )}
-              <button className="btn btn-ghost btn-sm" onClick={() => exportCsv(a)}>
-                <Download size={13} /> CSV
-              </button>
-            </span>
-          </div>
-        </div>
-      )}
-      {a.links && a.links.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {a.links.map((l) => (
-            <Link key={l.href} href={l.href} className="btn btn-secondary btn-sm">
-              {l.label} →
-            </Link>
-          ))}
-        </div>
-      )}
-      {a.methodology && <div className="text-[12.5px] text-ink-3">Методика: {a.methodology}</div>}
-      {(a.notes?.length || a.sql) && (
-        <div className="space-y-1.5 text-[12.5px] text-ink-3">
-          {a.notes?.map((n) => (
-            <div key={n} className="flex gap-1.5">
-              <Info size={13} className="mt-0.5 shrink-0" /> {n}
-            </div>
-          ))}
-          {a.sql && (
-            <div>
-              <button className="inline-flex items-center gap-1.5 hover:text-ink" onClick={() => setSql((s) => !s)}>
-                <Code2 size={13} /> {sql ? "Скрыть" : "Показать"} SQL (только чтение) · таблицы: {a.tables?.join(", ")}
-              </button>
-              {sql && <pre className="scroll-thin mt-2 max-h-72 overflow-auto rounded-xl bg-sunken p-3 font-mono text-[11.5px] whitespace-pre-wrap text-ink-2">{a.sql}</pre>}
-            </div>
-          )}
-        </div>
-      )}
-      {a.supported && a.supported.length > 0 && (
-        <details className="text-[12.5px] text-ink-2">
-          <summary className="cursor-pointer text-ink-3">Поддерживаемые запросы ({a.supported.length})</summary>
-          <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-            {a.supported.map((x) => (
-              <li key={x.description}>
-                {x.description} — <span className="text-ink-3">«{x.example}»</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {a.suggestions && (
-        <div className="flex flex-wrap gap-1.5">
-          {a.suggestions.map((s) => (
-            <span key={s} className="rounded-full border border-line px-2.5 py-1 text-[12px] text-ink-2">
-              {s}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+    <Pill tone="warn" title={`Внешнему провайдеру передаются: ${shared.join(", ")}. Данные и права проверяются локально.`}>
+      <Globe size={11} className="mr-1 inline" /> {s.mode.active === "hybrid" ? "Гибридный" : "Внешний"} режим · {s.mode.provider_model}
+    </Pill>
   );
 }
 
 export default function AssistantPage() {
-  const status = useApi<Status>("/api/ai/status").data;
-  const history = useApi<{ question: string; status: string; at: string; rows: number | null }[]>("/api/ai/history");
+  const { user } = useAuth();
+  const statusApi = useApi<Status>("/api/ai/status");
+  const status = statusApi.data ?? null;
+  const convs = useApi<ConversationRow[]>("/api/ai/conversations");
+  const [cid, setCid] = useState<string | null>(null);
+  const [ctx, setCtx] = useState<ConversationView["context"] | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingConv, setLoadingConv] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [msgs, busy]);
-  const ask = async (text: string) => {
+  }, [msgs.length, busy]);
+
+  const openConversation = useCallback(async (id: string) => {
+    setLoadingConv(true);
+    try {
+      const v = await api<ConversationView>(`/api/ai/conversations/${id}`);
+      setCid(v.id);
+      setCtx(v.context);
+      setMsgs(v.messages.map((m) => ({ id: `s${m.id}`, role: m.role, text: m.content, answer: m.role === "assistant" && m.payload ? (m.payload as Answer) : undefined })));
+    } catch (e) {
+      setMsgs([{ id: nid(), role: "assistant", text: "", error: (e as ApiError).message }]);
+    } finally {
+      setLoadingConv(false);
+    }
+  }, []);
+
+  const newConversation = () => {
+    setCid(null);
+    setCtx(null);
+    setMsgs([]);
+    input.current?.focus();
+  };
+
+  const ask = async (text: string, skill?: string) => {
     const t = text.trim();
     if (!t || busy) return;
     setQ("");
-    setMsgs((m) => [...m, { role: "user", text: t }]);
+    setMsgs((m) => [...m, { id: nid(), role: "user", text: skill ? `${t} → вариант выбран` : t }]);
     setBusy(true);
     try {
-      const a = await api<Answer>("/api/ai/query", { body: { question: t } });
-      setMsgs((m) => [...m, { role: "assistant", answer: a }]);
-      history.reload();
+      const a = await api<Answer>("/api/ai/query", { body: { question: t, conversation_id: cid, skill } });
+      setMsgs((m) => [...m, { id: nid(), role: "assistant", text: a.text, answer: a }]);
+      if (!cid) convs.reload();
+      setCid(a.conversation_id);
+      setCtx(a.status === "ok" ? { active: true, skill: a.nlu.skill_title ?? null, subject: null, animal: null, period: a.period ?? null, group: null } : ctx);
     } catch (e) {
-      setMsgs((m) => [...m, { role: "assistant", error: (e as ApiError).message }]);
+      const err = e as ApiError;
+      setMsgs((m) => [...m, { id: nid(), role: "assistant", text: "", error: err.status === 429 ? err.message : `Не удалось получить ответ: ${err.message}` }]);
     } finally {
       setBusy(false);
+      input.current?.focus();
     }
   };
+
+  const clear = async () => {
+    if (!cid) return newConversation();
+    await api(`/api/ai/conversations/${cid}/clear`, { method: "POST" });
+    setMsgs([]);
+    setCtx(null);
+    convs.reload();
+  };
+  const remove = async (id: string) => {
+    await api(`/api/ai/conversations/${id}`, { method: "DELETE" });
+    if (id === cid) newConversation();
+    convs.reload();
+  };
+
+  const suggestions = status?.suggestions ?? [];
   return (
-    <div className="anim-fade-up grid gap-5 xl:grid-cols-[1fr_300px]">
-      <div className="card flex min-h-[calc(100vh-150px)] flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Sparkles size={16} />
-            </span>
-            <div>
-              <div className="text-[14.5px] font-semibold">LactoCore Insight</div>
-              <div className="text-[12px] text-ink-3">Вопросы к базе учёта на русском языке · только чтение</div>
+    <div className="anim-fade-up grid gap-4 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,1fr)_280px]">
+      {/* conversations */}
+      <aside className="card hidden flex-col overflow-hidden lg:flex lg:h-[calc(100vh-150px)]" aria-label="Диалоги">
+        <div className="border-b border-line p-3">
+          <button className="btn btn-primary w-full" onClick={newConversation}>
+            <MessageSquarePlus size={15} /> Новый диалог
+          </button>
+        </div>
+        <ul className="scroll-thin flex-1 space-y-0.5 overflow-y-auto p-2 text-[13px]">
+          {convs.data?.length === 0 && <li className="px-2 py-3 text-ink-3">Диалогов пока нет</li>}
+          {convs.data?.map((c) => (
+            <li key={c.id} className="group relative">
+              <button
+                onClick={() => openConversation(c.id)}
+                className={cx("w-full rounded-lg px-2.5 py-2 pr-8 text-left transition-colors hover:bg-fill", c.id === cid && "bg-fill text-ink")}
+              >
+                <div className="line-clamp-2 text-ink-2 group-hover:text-ink">{c.title}</div>
+                <div className="mt-0.5 text-[11px] text-ink-3">{c.updated_at ? fmtDateTime(c.updated_at) : ""} · {c.messages} сообщ.</div>
+              </button>
+              <button className="absolute top-2 right-1.5 hidden rounded p-1 text-ink-3 hover:text-crit group-hover:block" onClick={() => remove(c.id)} aria-label="Удалить диалог">
+                <Trash2 size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </aside>
+
+      {/* chat */}
+      <section className="card flex h-[calc(100vh-150px)] min-w-0 flex-col overflow-hidden" aria-label="Ассистент">
+        <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <Wheat size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[14.5px] font-semibold">Аналитик фермы</div>
+            <div className="truncate text-[12px] text-ink-3">
+              Вопросы о стаде на русском · только чтение · данные на {status ? fmtDate(status.data.as_of) : "…"}
+              {status?.data.demo ? " (демо)" : ""}
             </div>
           </div>
-          {status && <Pill tone={status.llm_enabled ? "accent" : "neutral"}>{status.llm_enabled ? `${status.provider} · ${status.model}` : "Режим правил (без внешней LLM)"}</Pill>}
-        </div>
-        <div className="scroll-thin flex-1 space-y-6 overflow-y-auto px-5 py-6">
-          {msgs.length === 0 && (
-            <div className="mx-auto max-w-2xl py-6 text-center">
-              <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
-                <Sparkles size={22} />
-              </div>
-              <h2 className="text-[19px] font-semibold tracking-tight">Спросите о стаде</h2>
-              <p className="mx-auto mt-1.5 max-w-md text-[13.5px] text-ink-2">
-                Ассистент выбирает один из проверенных запросов, выполняет его только на чтение с учётом ваших прав и показывает, какие данные, правило или модель использованы. Прогнозы показываются только из развёрнутых проверенных ML-моделей; диагнозов ассистент не ставит.
+          <div className="ml-auto flex items-center gap-1.5">
+            <ModeBadge s={status} />
+            <button className="btn btn-ghost btn-sm lg:hidden" onClick={newConversation} aria-label="Новый диалог">
+              <MessageSquarePlus size={14} />
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={clear} disabled={!msgs.length} aria-label="Очистить диалог" title="Очистить диалог и контекст">
+              <Eraser size={14} />
+            </button>
+          </div>
+        </header>
+
+        <div className="scroll-thin flex-1 space-y-6 overflow-y-auto px-4 py-5" aria-live="polite">
+          {loadingConv && <div className="text-[13px] text-ink-3">Загружаю диалог…</div>}
+          {!loadingConv && msgs.length === 0 && (
+            <div className="mx-auto max-w-2xl py-4">
+              <h2 className="text-[18px] font-semibold tracking-tight">Что посмотреть по ферме?</h2>
+              <p className="mt-1.5 text-[13.5px] text-ink-2">
+                Ассистент понимает вопросы своими словами и уточнения вроде «а у них?» или «а в прошлом месяце?». Каждый ответ — расчёт по данным
+                учёта или сохранённым результатам проверенных моделей, с указанием источника, периода и размера выборки. Записи он не меняет и
+                диагнозов не ставит.
               </p>
-              <div className="mt-6 grid gap-2 text-left sm:grid-cols-2">
-                {status?.suggestions.slice(0, 8).map((s) => (
-                  <button key={s} onClick={() => ask(s)} className="rounded-[14px] border border-line bg-surface px-3.5 py-2.5 text-[13px] text-ink-2 transition-all hover:border-line-strong hover:text-ink hover:shadow-md">
+              <div className="mt-5 grid gap-2 sm:grid-cols-2">
+                {suggestions.slice(0, 6).map((s) => (
+                  <button key={s} onClick={() => ask(s)} className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] text-ink-2 transition-colors hover:border-line-strong hover:text-ink">
                     {s}
                   </button>
                 ))}
               </div>
             </div>
           )}
-          {msgs.map((m, i) =>
+          {msgs.map((m) =>
             m.role === "user" ? (
-              <div key={i} className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[14px] text-accent-ink">{m.text}</div>
+              <div key={m.id} className="flex justify-end">
+                <div className="max-w-[80%] rounded-2xl rounded-br-md bg-fill px-4 py-2.5 text-[14px] text-ink">{m.text}</div>
               </div>
+            ) : m.answer ? (
+              <AssistantMessage key={m.id} a={m.answer} onAsk={ask} />
             ) : (
-              <div key={i} className="flex gap-3">
-                <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                  <Sparkles size={14} />
-                </span>
-                {m.answer ? <Result a={m.answer} /> : <div className="text-[13.5px] text-crit">{m.error}</div>}
-              </div>
+              <div key={m.id} className="text-[13.5px] text-crit">{m.error || m.text}</div>
             ),
           )}
           {busy && (
-            <div className="flex items-center gap-3 text-[13px] text-ink-3">
-              <Loader2 size={16} className="animate-spin" /> Разбираю вопрос и выполняю запрос…
+            <div className="space-y-2" aria-label="Ответ формируется">
+              <div className="text-[12.5px] text-ink-3">Разбираю вопрос, проверяю запрос и считаю по данным…</div>
+              <div className="h-3 w-2/3 animate-pulse rounded bg-fill" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-fill" />
             </div>
           )}
           <div ref={end} />
         </div>
+
         <form
           className="border-t border-line p-3"
           onSubmit={(e) => {
@@ -291,8 +205,9 @@ export default function AssistantPage() {
             ask(q);
           }}
         >
-          <div className="flex items-end gap-2 rounded-[16px] border border-line-strong bg-surface p-1.5 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
+          <div className="flex items-end gap-2 rounded-[14px] border border-line-strong bg-surface p-1.5 focus-within:border-accent">
             <textarea
+              ref={input}
               rows={1}
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -302,55 +217,69 @@ export default function AssistantPage() {
                   ask(q);
                 }
               }}
-              placeholder="Например: какие коровы имеют высокий СОМК в последних измерениях?"
+              placeholder={cid ? "Уточните или задайте новый вопрос…" : "Например: сравни продуктивность групп за последние 30 дней"}
               className="max-h-32 min-h-[38px] flex-1 resize-none bg-transparent px-2.5 py-2 text-[14px] outline-none placeholder:text-ink-3"
               maxLength={500}
-              aria-label="Вопрос"
+              aria-label="Вопрос ассистенту"
             />
             <button className="btn btn-primary btn-icon" disabled={!q.trim() || busy} aria-label="Отправить">
               <ArrowUp size={17} />
             </button>
           </div>
+          <div className="mt-1.5 flex justify-between px-1 text-[11px] text-ink-3">
+            <span>Enter — отправить · Shift+Enter — новая строка</span>
+            <span className="tnum">{q.length}/500</span>
+          </div>
         </form>
-      </div>
-      <aside className="space-y-4">
-        <div className="card card-pad">
-          <h3 className="section-title">Доступные запросы</h3>
-          <ul className="mt-3 space-y-1.5 text-[12.5px]">
-            {status?.intents.map((i) => (
-              <li key={i.name} className={cx("flex items-start gap-2", !i.allowed && "text-ink-3")}>
-                {i.allowed ? <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" /> : <Lock size={11} className="mt-1 shrink-0" />}
-                <button disabled={!i.allowed} onClick={() => ask(i.examples[0])} className="text-left enabled:hover:text-accent">
-                  {i.description}
-                </button>
-              </li>
-            ))}
-          </ul>
+      </section>
+
+      {/* context & capabilities */}
+      <aside className="hidden space-y-4 xl:block" aria-label="Контекст">
+        <div className="card card-pad text-[12.5px]">
+          <h3 className="section-title flex items-center gap-1.5"><Layers size={14} /> Контекст диалога</h3>
+          {ctx?.active ? (
+            <dl className="mt-2 space-y-1 text-ink-2">
+              {ctx.skill && <div><dt className="inline text-ink-3">Тема: </dt><dd className="inline">{ctx.skill}</dd></div>}
+              {ctx.period && <div><dt className="inline text-ink-3">Период: </dt><dd className="inline">{ctx.period}</dd></div>}
+              {ctx.subject && <div><dt className="inline text-ink-3">Выборка: </dt><dd className="inline">{ctx.subject}</dd></div>}
+              {ctx.animal && <div><dt className="inline text-ink-3">Животное: </dt><dd className="inline">{ctx.animal}</dd></div>}
+              {ctx.group && <div><dt className="inline text-ink-3">Группа: </dt><dd className="inline">{ctx.group}</dd></div>}
+              <p className="pt-1 text-ink-3">Уточнения «у них», «эта корова», «тот же период» относятся к последнему ответу. Контекст хранится {status?.limits.context_ttl_minutes ?? 30} мин.</p>
+            </dl>
+          ) : (
+            <p className="mt-2 text-ink-3">Пока пусто. После ответа здесь появится, к чему относятся уточняющие вопросы.</p>
+          )}
         </div>
-        <div className="card card-pad">
-          <h3 className="section-title">История запросов</h3>
-          <ul className="mt-3 space-y-2 text-[12.5px]">
-            {history.data?.length === 0 && <li className="text-ink-3">Пока пусто</li>}
-            {history.data?.slice(0, 10).map((h, i) => (
-              <li key={i}>
-                <button onClick={() => ask(h.question)} className="line-clamp-2 text-left text-ink-2 hover:text-ink">
-                  {h.question}
-                </button>
-                <div className="text-[11px] text-ink-3">
-                  {fmtDateTime(h.at)} · {h.status === "ok" ? `${h.rows ?? 0} строк` : h.status === "forbidden" ? "нет доступа" : "не распознан"}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {status?.models && (
+          <div className="card card-pad text-[12.5px]">
+            <h3 className="section-title">Модели</h3>
+            <ul className="mt-2 space-y-1.5">
+              {status.models.map((m) => (
+                <li key={m.name} className="flex items-start justify-between gap-2">
+                  <span className="text-ink-2">{m.title}</span>
+                  <Pill tone={m.state === "deployed" ? "ok" : m.state === "failed_gate" ? "warn" : "neutral"}>
+                    {m.state === "deployed" ? `v${m.version}` : m.state === "failed_gate" ? "не прошла проверку" : "нет"}
+                  </Pill>
+                </li>
+              ))}
+            </ul>
+            <Link href="/ml" className="mt-2 inline-block text-accent hover:underline">ML-платформа →</Link>
+          </div>
+        )}
         <div className="card card-pad text-[12.5px] text-ink-2">
-          <h3 className="section-title mb-2">Как обеспечивается безопасность</h3>
+          <h3 className="section-title mb-2">Как это работает</h3>
           <ul className="list-disc space-y-1 pl-4">
-            <li>Модель только выбирает запрос из закрытого каталога и параметры — SQL она не пишет.</li>
-            <li>Параметры проверяются; запрос выполняется в транзакции READ ONLY с тайм-аутом и лимитом строк.</li>
-            <li>Права роли применяются так же, как в интерфейсе.</li>
-            <li>Пароли, пользователи и журнал аудита недоступны ассистенту.</li>
+            <li>Вопрос разбирается локально: классификатор намерений, правила, даты, номера животных, группы.</li>
+            <li>Строится план запроса из разрешённых наборов данных; он проверяется по правам вашей роли ({user?.roles.join(", ")}) и выполняется только на чтение.</li>
+            <li>ML-результаты берутся только у развёрнутых моделей, прошедших проверку качества, с версией и датой.</li>
+            <li>Ответ формулируется по данным; факты, расчёты, правила и оценки моделей помечены.</li>
           </ul>
+          {status && (
+            <p className="mt-2 text-ink-3">
+              Локальный разбор: {status.local.nlu.skills} тем, {status.local.nlu.phrases} обучающих фраз.
+              {status.mode.active === "local" ? " Внешний провайдер не используется." : ""}
+            </p>
+          )}
         </div>
       </aside>
     </div>

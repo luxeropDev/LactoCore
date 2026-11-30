@@ -1,4 +1,4 @@
-from app.models.core import AIQueryLog, AppSetting, AuditLog, Breed, Role, TechGroup, User, user_roles
+from app.models.core import AIConversation, AIMessage, AIQueryLog, AppSetting, AuditLog, Breed, Role, TechGroup, User, user_roles
 from app.models.herd import (
     Animal,
     AnimalIdentifier,
@@ -20,7 +20,7 @@ from app.models.ops import AnimalMerge, BackgroundJob, Medication, TaskMark
 from app.models.quality import Anomaly, ImportIssue, ImportJob, ImportSourceRecord
 
 __all__ = [
-    "AIQueryLog", "AppSetting", "AuditLog", "Breed", "Role", "TechGroup", "User", "user_roles",
+    "AIConversation", "AIMessage", "AIQueryLog", "AppSetting", "AuditLog", "Breed", "Role", "TechGroup", "User", "user_roles",
     "Animal", "AnimalIdentifier", "Bull", "Calf", "Calving", "Departure", "GroupMovement",
     "Insemination", "Lactation", "MilkMeasurement", "MilkRestriction", "UltrasoundResult",
     "VeterinaryEvent", "VeterinaryRecord", "Anomaly", "ImportIssue", "ImportJob", "ImportSourceRecord",

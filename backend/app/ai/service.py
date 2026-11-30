@@ -1,4 +1,4 @@
-"""Orchestration: question → intent (LLM or rules) → validated params → read-only query → answer."""
+"""Read-only executor of the closed intent catalogue (used by the Phase 4 orchestrator as high-precision skills)."""
 from __future__ import annotations
 
 import logging
@@ -11,13 +11,10 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from app.ai.intents import CATALOG, Ctx, catalog_for_llm, compile_sql
-from app.ai.llm import LLMProvider
-from app.ai.parser import parse
+from app.ai.intents import CATALOG, Ctx, compile_sql
 from app.core.config import get_settings
 from app.core.deps import CurrentUser
 from app.db.session import engine
-from app.models import AIQueryLog
 from app.services.analytics import data_as_of
 
 SUGGESTIONS = [
@@ -88,13 +85,6 @@ def _jsonable(v: Any) -> Any:
     return v
 
 
-def _fail(db: Session, log: AIQueryLog, status: str, payload: dict) -> dict:
-    log.status = status
-    db.add(log)
-    db.commit()
-    return {"status": status, **payload}
-
-
 def _model_meta(m) -> dict:
     from app.ml.registry import MODEL_NAMES
 
@@ -103,76 +93,43 @@ def _model_meta(m) -> dict:
             "limitations": (m.limitations or [])[:3]}
 
 
-def answer(db: Session, user: CurrentUser, question: str) -> dict[str, Any]:
+def run_intent(db: Session, user: CurrentUser, name: str, raw_params: dict, strict: bool = False) -> dict[str, Any]:
+    """Execute one catalogue intent read-only for ``user`` (RBAC, parameter validation, model presence, row cap).
+
+    Used by the legacy ``answer`` flow and by the Phase 4 orchestrator, which treats the catalogue as a set of
+    high-precision skills. Never logs and never commits — the caller owns observability.
+    """
     from app.ml import registry
     from app.services import tasks as task_service
     from app.services.dataset import dataset_state
 
     s = get_settings()
-    t0 = time.monotonic()
     as_of = data_as_of(db)
-    llm = LLMProvider()
-    engine_used = "rules"
-    parsed: tuple[str, dict] | None = None
-    notes: list[str] = []
-    from_llm = False
-    if ACTION_RE.search(question.lower()):
-        log = AIQueryLog(user_id=user.id, question=question[:2000], engine="rules", status="unknown")
-        return _fail(db, log, "refused_action", {
-            "engine": "rules", "notes": [],
-            "answer": "Ассистент работает только на чтение: он не удаляет и не изменяет записи, не снимает ограничения на молоко, "
-                      "не объединяет животных и не ставит диагнозы. Такие действия выполняются в соответствующих разделах "
-                      "с проверкой прав и записью в журнал аудита."})
-    if llm.enabled:
-        res = llm.extract_intent(question, catalog_for_llm(user.permissions), as_of.isoformat())
-        if res and res.get("intent") in CATALOG:
-            parsed, engine_used, from_llm = (res["intent"], res.get("params") or {}), f"llm:{llm.model}", True
-        elif res and res.get("intent") == "unknown":
-            notes.append("Внешняя модель не сопоставила вопрос с каталогом — проверен встроенный разбор.")
-        elif res:
-            notes.append("Ответ внешней модели отклонён (намерение вне каталога) — использован встроенный разбор.")
-        else:
-            notes.append("Внешняя модель недоступна — использован встроенный разбор запросов.")
-    if parsed is None:
-        parsed = parse(question, as_of)
-        engine_used = "rules"
-    log = AIQueryLog(user_id=user.id, question=question[:2000], engine=engine_used, status="unknown")
-    if parsed is None:
-        allowed = [i for i in CATALOG.values() if user.has(i.permission)]
-        return _fail(db, log, "not_understood", {
-            "engine": engine_used, "notes": notes, "suggestions": SUGGESTIONS[:6],
-            "supported": [{"description": i.description, "example": i.examples[0]} for i in allowed],
-            "answer": "Не удалось уверенно сопоставить вопрос с доступными запросами. Я отвечаю только на вопросы о данных учёта и "
-                      "результатах развёрнутых моделей; диагнозов не ставлю и данные не изменяю. Ниже — список поддерживаемых запросов."})
-    name, raw_params = parsed
+    if name not in CATALOG:
+        return {"status": "not_understood", "answer": "Неизвестный запрос каталога.", "intent": name}
     intent = CATALOG[name]
-    log.intent = {"intent": name, "params": raw_params}
     if not user.has(intent.permission):
-        return _fail(db, log, "forbidden", {"engine": engine_used, "intent": name, "notes": notes,
-                                            "answer": "Этот запрос относится к данным, недоступным для вашей роли."})
-    # LLM output is untrusted: unknown fields are rejected, not silently dropped
-    extra = set(raw_params) - set(intent.params.model_fields) if from_llm else set()
+        return {"status": "forbidden", "intent": name, "permission": str(intent.permission),
+                "answer": "Этот запрос относится к данным, недоступным для вашей роли."}
+    extra = set(raw_params) - set(intent.params.model_fields) if strict else set()
     if extra:
-        return _fail(db, log, "invalid_params", {"engine": engine_used, "intent": name, "notes": notes,
-                                                 "answer": f"Параметры запроса отклонены: неизвестные поля {', '.join(sorted(extra))}."})
+        return {"status": "invalid_params", "intent": name, "answer": f"Параметры запроса отклонены: неизвестные поля {', '.join(sorted(extra))}."}
     try:
-        params = intent.params(**{k: v for k, v in raw_params.items() if v is not None})
+        params = intent.params(**{k: v for k, v in raw_params.items() if v is not None and k in intent.params.model_fields})
     except ValidationError as e:
-        return _fail(db, log, "invalid_params", {"engine": engine_used, "intent": name, "notes": notes,
-                                                 "answer": "Параметры запроса не прошли проверку: " + "; ".join(err["msg"] for err in e.errors())})
-    log.intent = {"intent": name, "params": params.model_dump()}
-
+        return {"status": "invalid_params", "intent": name,
+                "answer": "Параметры запроса не прошли проверку: " + "; ".join(err["msg"] for err in e.errors())}
     models: dict = {}
     if intent.requires_model:
         names = list(registry.MODEL_NAMES) if intent.requires_model == "any" else [intent.requires_model]
         models = {n: m for n in names if (m := registry.deployed(db, n))}
         if not models:
             title = "ни одна ML-модель" if intent.requires_model == "any" else f"модель «{registry.MODEL_NAMES[intent.requires_model]}»"
-            return _fail(db, log, "no_model", {
-                "engine": engine_used, "intent": name, "intent_description": intent.description, "basis": "ml", "notes": notes,
-                "links": [{"label": "ML-платформа", "href": "/ml"}],
-                "answer": f"Сейчас {title} не развёрнута (не обучена или не прошла проверку качества), поэтому результатов нет. "
-                          "Подставлять значения без проверенной модели система не будет."})
+            return {"status": "no_model", "intent": name, "intent_description": intent.description, "basis": "ml",
+                    "links": [{"label": "ML-платформа", "href": "/ml"}], "params": params.model_dump(),
+                    "answer": f"Сейчас {title} не развёрнута (не обучена или не прошла проверку качества), поэтому результатов нет. "
+                              "Подставлять значения без проверенной модели система не будет."}
+    t0 = time.monotonic()
     ref_today, _demo = task_service.reference_date(db)
     ctx = Ctx(as_of=as_of, today=ref_today, models=models, rules=task_service.rules(db))
     sql = None
@@ -196,19 +153,14 @@ def answer(db: Session, user: CurrentUser, question: str) -> dict[str, Any]:
     except DBAPIError as e:
         timeout = "statement timeout" in str(e.orig or e).lower() or "canceling statement" in str(e.orig or e).lower()
         logging.getLogger("lactocore.ai").warning("AI query failed: %s", type(e).__name__)
-        return _fail(db, log, "timeout" if timeout else "db_error", {
-            "engine": engine_used, "intent": name, "notes": notes,
-            "answer": ("Запрос выполнялся дольше допустимого и был остановлен. Сузьте период или условия." if timeout
-                       else "Не удалось выполнить запрос к базе данных. Попробуйте позже.")})
+        return {"status": "timeout" if timeout else "db_error", "intent": name,
+                "answer": ("Запрос выполнялся дольше допустимого и был остановлен. Сузьте период или условия." if timeout
+                           else "Не удалось выполнить запрос к базе данных. Попробуйте позже.")}
     truncated = len(rows) > s.ai_max_rows
     rows = rows[: s.ai_max_rows]
     if intent.post:
         rows = intent.post(rows, ctx)
     summary = summarize(name, title, rows, columns, truncated)
-    dur = int((time.monotonic() - t0) * 1000)
-    log.status, log.row_count, log.duration_ms = "ok", len(rows), dur
-    db.add(log)
-    db.commit()
     ds = dataset_state(db)
     origin = "демонстрационные (синтетические)" if ds["has_demo"] and not ds["has_real"] else "смешанные: демо и реальные" if ds["has_demo"] else "данные учёта фермы"
     p = params.model_dump()
@@ -216,14 +168,14 @@ def answer(db: Session, user: CurrentUser, question: str) -> dict[str, Any]:
     basis_note = {"data": "Ответ — выборка из записей учёта.", "rule": "Ответ получен детерминированным правилом (не ML).",
                   "ml": "Ответ основан на сохранённых результатах развёрнутой ML-модели."}[intent.basis]
     return {
-        "status": "ok", "engine": engine_used, "intent": name, "intent_description": intent.description, "params": p,
+        "status": "ok", "intent": name, "intent_description": intent.description, "params": p,
         "title": title, "answer": summary, "columns": columns, "rows": rows, "row_count": len(rows), "truncated": truncated,
         "sql": sql, "tables": intent.tables, "basis": intent.basis, "methodology": intent.methodology, "chart": intent.chart if rows else None,
         "links": intent.links, "period": period, "filters": {k: v for k, v in p.items() if v is not None},
         "source": {"tables": intent.tables, "data_origin": origin, "data_as_of": as_of.isoformat()},
         "models": [_model_meta(m) for m in models.values()] or None,
-        "notes": notes + [basis_note] + intent_notes + [f"Данные актуальны на {as_of:%d.%m.%Y} (последняя дата записей); источник: {origin}."],
-        "duration_ms": dur,
+        "notes": [basis_note] + intent_notes + [f"Данные актуальны на {as_of:%d.%m.%Y} (последняя дата записей); источник: {origin}."],
+        "duration_ms": int((time.monotonic() - t0) * 1000),
     }
 
 

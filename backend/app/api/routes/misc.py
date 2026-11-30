@@ -11,9 +11,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.ai.intents import CATALOG
-from app.ai.llm import LLMProvider
-from app.ai.service import SUGGESTIONS, answer
 from app.api.routes.animals import tabular_response
 from app.core.clock import farm_today
 from app.core.config import get_settings
@@ -21,7 +18,7 @@ from app.core.deps import CurrentUser, client_ip, get_current_user, require
 from app.core.permissions import ROLE_LABELS, ROLE_PERMISSIONS, P
 from app.db.session import get_db
 from app.etl.normalize import BREEDS, GROUPS, STATUS_LABELS
-from app.models import AIQueryLog, Animal, AppSetting, AuditLog, ImportJob, User
+from app.models import Animal, AppSetting, AuditLog, ImportJob, User
 from app.pdf.passport import build_table_pdf
 from app.services import analytics, screening
 from app.services import serializers as S
@@ -101,33 +98,6 @@ def dq_report(fmt: Literal["pdf", "xlsx"] = "pdf", db: Session = Depends(get_db)
     return _pdf("lactocore-data-quality", build_table_pdf("Качество данных", "Открытые замечания по категориям", headers, rows, [34, 100, 22, 24]))
 
 
-# ============================================================================ AI
-ai = APIRouter(prefix="/api/ai", tags=["ai"])
-
-
-class AskIn(BaseModel):
-    question: str = Field(min_length=2, max_length=500)
-
-
-@ai.post("/query", summary="Вопрос на естественном языке → безопасный запрос только на чтение")
-def ask(body: AskIn, db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.AI_QUERY))):
-    return answer(db, current, body.question)
-
-
-@ai.get("/status")
-def ai_status(current: CurrentUser = Depends(require(P.AI_QUERY))):
-    llm = LLMProvider()
-    return {"llm_enabled": llm.enabled, "provider": llm.provider if llm.enabled else None, "model": llm.model if llm.enabled else None,
-            "fallback": "Встроенный разбор запросов (правила)", "suggestions": SUGGESTIONS,
-            "intents": [{"name": i.name, "description": i.description, "allowed": current.has(i.permission), "examples": i.examples} for i in CATALOG.values()]}
-
-
-@ai.get("/history")
-def ai_history(db: Session = Depends(get_db), current: CurrentUser = Depends(require(P.AI_QUERY))):
-    rows = db.scalars(select(AIQueryLog).where(AIQueryLog.user_id == current.id).order_by(AIQueryLog.created_at.desc()).limit(30))
-    return [{"question": r.question, "status": r.status, "engine": r.engine, "rows": r.row_count, "at": r.created_at.isoformat()} for r in rows]
-
-
 # ============================================================================ audit
 audit_router = APIRouter(prefix="/api/audit", tags=["audit"])
 
@@ -167,7 +137,6 @@ def get_settings_view(db: Session = Depends(get_db), current: CurrentUser = Depe
     s = get_settings()
     stored = {x.key: x.value for x in db.scalars(select(AppSetting))}
     farm = {**DEFAULTS, "farm_name": s.farm_name, **stored}
-    llm = LLMProvider()
     return {
         "farm": farm,
         "identifiers": {"inzh_pattern": s.inzh_pattern, "rules": [
@@ -182,12 +151,21 @@ def get_settings_view(db: Session = Depends(get_db), current: CurrentUser = Depe
                    "idempotency": "Повторная загрузка того же файла не создаёт дублей (реестр строк по хэшу)."},
         "dictionaries": {"groups": [{"code": c, "name": n, "category": cat, "patterns": p} for c, n, cat, _s, p in GROUPS],
                          "breeds": [{"code": c, "name": n, "aliases": a} for c, n, a in BREEDS], "statuses": STATUS_LABELS},
-        "ai": {"provider": s.ai_provider, "model": s.ai_model if llm.enabled else None, "enabled": llm.enabled, "key_configured": bool(s.ai_api_key),
-               "query_timeout_ms": s.ai_query_timeout_ms, "max_rows": s.ai_max_rows,
-               "note": "Ключ API задаётся только переменными окружения (AI_PROVIDER, AI_API_KEY, AI_MODEL, AI_BASE_URL) и не хранится в базе."},
+        "ai": _ai_summary(db),
         "roles": [{"code": r.value, "label": ROLE_LABELS[r], "permissions": sorted(p.value for p in ROLE_PERMISSIONS[r])} for r in ROLE_PERMISSIONS],
         "can_edit": current.has(P.SETTINGS_WRITE),
     }
+
+
+def _ai_summary(db: Session) -> dict:
+    from app.ai.providers import registry as providers
+
+    cfg = providers.load(db)
+    s = get_settings()
+    return {"mode": cfg.active_mode, "provider_model": cfg.model if cfg.active_mode != "local" else None, "source": cfg.source,
+            "query_timeout_ms": s.ai_query_timeout_ms, "max_rows": s.ai_max_rows,
+            "note": "Ассистент по умолчанию работает полностью локально. Внешний провайдер (необязательно) настраивается руководителем "
+                    "в разделе «ИИ-провайдер»; ключ хранится только в зашифрованном виде на сервере."}
 
 
 class FarmSettingsIn(BaseModel):

@@ -15,6 +15,8 @@ reportlab==5.1.2
 qrcode[pil]==8.2
 pillow==13.0.0
 httpx==0.29.0
+# Optional LLM provider: API key encrypted at rest with Fernet (key from AI_SECRETS_KEY)
+cryptography==50.0.2
 # Local ML (CPU only): LightGBM has built-in TreeSHAP (pred_contrib); scikit-learn for Isolation Forest and metrics
 scikit-learn==1.9.1
 lightgbm==4.7.0

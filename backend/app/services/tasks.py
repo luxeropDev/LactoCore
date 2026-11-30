@@ -49,6 +49,24 @@ def reference_date(db: Session) -> tuple[date, bool]:
     return today, False
 
 
+def pregnant_expected(db: Session, ref: date, gestation_days: int) -> list[tuple[Insemination, Animal, str | None, date]]:
+    """Active cows with a confirmed pregnancy (latest pregnant insemination not followed by a calving) and the
+    expected calving date = insemination + gestation. Shared by the task list and the AI assistant."""
+    preg = db.execute(select(Insemination, Animal, TechGroup.category).join(Animal, Animal.id == Insemination.animal_id)
+                      .outerjoin(TechGroup, TechGroup.id == Animal.current_group_id)
+                      .join(UltrasoundResult, and_(UltrasoundResult.insemination_id == Insemination.id, UltrasoundResult.result == "pregnant"))
+                      .where(Animal.status == "active", Insemination.event_date > ref - timedelta(days=gestation_days + 30))).all()
+    last_calv = dict(db.execute(select(Calving.animal_id, func.max(Calving.event_date)).group_by(Calving.animal_id)).all())
+    seen: set[int] = set()
+    out = []
+    for ins, a, cat in sorted(preg, key=lambda x: x[0].event_date, reverse=True):
+        if a.id in seen or (last_calv.get(a.id) and last_calv[a.id] >= ins.event_date):
+            continue
+        seen.add(a.id)
+        out.append((ins, a, cat, ins.event_date + timedelta(days=gestation_days)))
+    return out
+
+
 def _task(key, kind, title, reason, rule, due, priority, roles, animal, action, source) -> dict:
     return {"key": key, "kind": kind, "title": title, "reason": reason, "rule": rule, "due_date": S.d(due), "priority": priority,
             "roles": roles, "animal": S.animal_brief(animal) if animal is not None else None, "action": action, "source": source}
@@ -107,17 +125,7 @@ def compute(db: Session, perms: set[str], user_id: int | None = None) -> dict[st
                                {"label": "Внести результат УЗИ", "href": f"/reproduction?q={a.inventory_number or ''}"}, "inseminations"))
         # pregnant cows: expected calving and dry-off
         gest, dry = int(r["gestation_days"]), int(r["dry_off_before_calving_days"])
-        preg = db.execute(select(Insemination, Animal, TechGroup.category).join(Animal, Animal.id == Insemination.animal_id)
-                          .outerjoin(TechGroup, TechGroup.id == Animal.current_group_id)
-                          .join(UltrasoundResult, and_(UltrasoundResult.insemination_id == Insemination.id, UltrasoundResult.result == "pregnant"))
-                          .where(Animal.status == "active", Insemination.event_date > ref - timedelta(days=gest + 30))).all()
-        last_calv = dict(db.execute(select(Calving.animal_id, func.max(Calving.event_date)).group_by(Calving.animal_id)).all())
-        seen: set[int] = set()
-        for ins, a, cat in sorted(preg, key=lambda x: x[0].event_date, reverse=True):
-            if a.id in seen or (last_calv.get(a.id) and last_calv[a.id] >= ins.event_date):
-                continue
-            seen.add(a.id)
-            exp = ins.event_date + timedelta(days=gest)
+        for ins, a, cat, exp in pregnant_expected(db, ref, gest):
             dry_on = exp - timedelta(days=dry)
             if ref - timedelta(days=10) <= exp <= ref + timedelta(days=int(r["calving_soon_days"])):
                 tasks.append(_task(f"calving:{ins.id}", "expected_calving", "Ожидается отёл",

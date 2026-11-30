@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import Select, and_, case, extract, func, or_, select
+from sqlalchemy import Numeric, Select, and_, case, cast, extract, func, or_, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import aliased
 
@@ -308,7 +308,7 @@ def b_conception_rate(p: YearParam, ctx: Ctx):
     has = func.count(func.distinct(case((UltrasoundResult.result.is_not(None), UltrasoundResult.insemination_id))))
     preg = func.count(func.distinct(case((UltrasoundResult.result == "pregnant", UltrasoundResult.insemination_id))))
     q = select(func.count(func.distinct(Insemination.id)).label("inseminations"), has.label("diagnosed"), preg.label("pregnant"),
-               func.round(100.0 * preg / func.nullif(has, 0), 1).label("rate")) \
+               func.round(cast(100.0 * preg / func.nullif(has, 0), Numeric), 1).label("rate")) \
         .select_from(Insemination).outerjoin(UltrasoundResult, UltrasoundResult.insemination_id == Insemination.id) \
         .where(extract("year", Insemination.event_date) == year)
     return q, [{"key": "inseminations", "label": "Осеменений"}, {"key": "diagnosed", "label": "С результатом УЗИ"},

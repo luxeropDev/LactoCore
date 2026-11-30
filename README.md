@@ -2,6 +2,8 @@
 
 > Проект ранее назывался BoviID. Публичное имя везде — LactoCore (интерфейс, PDF, экспорт, отчёты, промпт LLM). Внутренние идентификаторы (имя БД и пользователь PostgreSQL `boviid`, демо-пароль) сохранены: их переименование требует миграции тома данных. Cookie сессии и ключи localStorage переименованы с чтением старых имён — активные сессии и выбор темы не теряются.
 >
+> Этап 4 — локальный AI-ассистент: [docs/AI_ASSISTANT.md](docs/AI_ASSISTANT.md) (архитектура, безопасность, оценка качества, ограничения).
+>
 > Документы этапа 3: [docs/PHASE3_REPORT.md](docs/PHASE3_REPORT.md) (итоговый отчёт и оценка) · [docs/ML_AUDIT.md](docs/ML_AUDIT.md) · [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/DEMO_SCENARIOS.md](docs/DEMO_SCENARIOS.md).
 
 Единая платформа учёта молочного стада для фермы Северо-Казахстанской области: цифровой паспорт каждого животного, единая хронология событий из разрозненных журналов, импорт Excel с проверкой качества данных, аналитика стада, безопасность молока, **локальная ML-платформа** (прогноз удоя, ранний сигнал для осмотра, поиск аномалий — с объяснениями TreeSHAP, реестром версий и обратной связью специалистов), задачи на сегодня по ролям, генеалогия с проверкой родства и ИИ-ассистент для запросов к базе на русском языке.
@@ -34,7 +36,7 @@
 | **Безопасность молока** | **Лечение и решение по молоку — одна форма и одна транзакция**: если указан препарат, ветврач обязан либо установить ограничение (подтверждённая дата окончания или «срок неизвестен — до снятия»), либо указать, почему оно не требуется; при ошибке не создаётся ни лечение, ни ограничение. Справочник препаратов хозяйства: срок выведения хранится только вместе с источником (инструкция, № регистрации) и лишь подсказывается. Мобильный экран «Ограничения на молоко сегодня» (`/milk-safety/today`): крупные номера, поиск, фильтр по группе; истёкшие, но не снятые ветврачом ограничения остаются в списке. Ограничения устанавливает только ветврач, с обязательным основанием (инструкция к препарату). Срок **не вычисляется** по диагнозу; без подтверждённой даты окончания ограничение показывается как «срок не подтверждён — до решения ветврача» и считается действующим. Снятие/продление/отмена с историей; предупреждения в паспорте, реестре, уведомлениях, на главной, в журнале контрольных доек (метка «ограничение» на дату дойки) и при вводе дойки. Даты считаются по часовому поясу фермы (`FARM_TIMEZONE`). |
 | **Аналитика** | Структура, возраст, породы, оплодотворяемость (только по осеменениям с УЗИ), быки и осеменаторы, отёлы и осложнения, лактационная кривая, удой по лактациям, СОМК, ветеринария, выбытие и причины. |
 | **Скрининг по правилам** | Прозрачная балльная шкала по СОМК, динамике СОМК, падению удоя, отношению жир/белок, маститу в текущей лактации. Для каждой коровы — какие правила сработали и на каких значениях. Явно помечено: правила, а не обученная модель; не диагноз. Обученные модели — в ML-платформе. |
-| **AI-ассистент** | Вопросы на русском → одно из 22 проверенных намерений (в т. ч. осеменения/отёлы/перемещения за период или год, повторно использованные инв. №) → параметризованный SELECT в транзакции READ ONLY с тайм-аутом и лимитом → таблица, ссылки на паспорта, показ SQL, примечания о полноте данных, экспорт CSV, история. Работает без внешней LLM (правила); с ключом — LLM лишь выбирает намерение. |
+| **AI-ассистент** | Работает локально, без внешних API: разбор русских вопросов (классификатор навыков + правила + даты/животные/группы), диалог с уточнениями («а у них?», «а в прошлом месяце?», «почему?»), типизированный план запроса по белому списку наборов данных → проверка прав → выполнение только на чтение; сравнения периодов и групп, тренды, корреляции, ожидаемые отёлы, паспорт и родословная, результаты развёрнутых ML-моделей с версией и вкладом признаков; ответ с метриками, таблицами, графиками и доказательствами. Внешняя LLM — необязательно, с явным выбором передаваемых данных. См. [docs/AI_ASSISTANT.md](docs/AI_ASSISTANT.md). |
 | **PDF и QR** | PDF-паспорт (кириллица, таблицы, график удоя, QR, отметка о демо-данных, разделы по правам роли). QR ведёт на публичную страницу проверки с маскированным ИНЖ и без ветеринарных данных и сотрудников. Отчёты PDF/XLSX по стаду, продуктивности, ветеринарии, скринингу, качеству данных. |
 | **Генеалогия и родство** | Проверка возможного родства при выборе быка: бык ищется среди известных предков коровы (до 4 поколений), показываются цепочка и ожидаемый коэффициент инбридинга телёнка F = Σ(½)^(n1+n2+1); при F ≥ 6,25 % осеменение сохраняется только после явного подтверждения (сервер отвечает 409 без него). Неполная родословная = «родство не исключено», а не «родства нет». |
 | **Доступ и аудит** | JWT (access в памяти, refresh в httpOnly-cookie с ротацией), bcrypt, ограничение попыток входа (счётчик в PostgreSQL — общий для всех процессов), RBAC на сервере для каждого маршрута, защита маршрутов во фронтенде, журнал аудита (вход, изменения, импорт, выгрузки, решения, сопоставление идентичности, удаление демо-данных). |
@@ -53,7 +55,7 @@
 └──────────────┘                    │  ├ services (passport,    │ ───▶ │ LLM (опц.)   │
                                     │  │   anomalies, analytics,│      │ только выбор │
                                     │  │   screening, audit)    │      │ намерения    │
-                                    │  ├ ai (intents, parser)   │      └──────────────┘
+                                    │  ├ ai (NLU, план, ответ)  │      └──────────────┘
                                     │  └ pdf (ReportLab, QR)    │
                                     └───────────────────────────┘
 ```
@@ -64,9 +66,10 @@ backend/
   app/models      SQLAlchemy 2.0: core / herd / quality
   app/etl         reader (листы и синонимы столбцов), normalize, resolver, pipeline, demo_workbook
   app/services    passport, analytics, anomalies, screening, serializers, audit
-  app/ai          intents (каталог запросов), parser (правила), llm (провайдер), service
+  app/ai          orchestrator, nlu/lexicon/temporal, context, query_plan/datasets/query_executor, skills/analysis,
+                  ml_adapter, response_composer, providers (необязательный внешний), каталог intents (этапы 1–3)
   app/pdf         PDF-паспорт и отчёты, QR, шрифты Noto Sans (OFL)
-  app/api/routes  auth, animals, events, herd, anomalies, imports, misc (reports/ai/audit/settings/public)
+  app/api/routes  auth, animals, events, herd, anomalies, imports, ai, misc (reports/audit/settings/public)
   alembic/        миграции
   tests/          unit + интеграционные тесты
 frontend/src
@@ -78,7 +81,7 @@ frontend/src
 
 ## 3. База данных
 
-Нормализованная схема PostgreSQL (26 таблиц): `users, roles, user_roles, technological_groups, breeds, bulls, animals, animal_identifiers, inseminations, ultrasound_results, calvings, calves, lactations, milk_measurements, veterinary_records, veterinary_events, milk_restrictions, group_movements, animal_departures, import_jobs, import_source_records, import_errors, anomaly_records, audit_logs, ai_query_logs, app_settings`.
+Нормализованная схема PostgreSQL (основные таблицы): `users, roles, user_roles, technological_groups, breeds, bulls, animals, animal_identifiers, inseminations, ultrasound_results, calvings, calves, lactations, milk_measurements, veterinary_records, veterinary_events, milk_restrictions, group_movements, animal_departures, import_jobs, import_source_records, import_errors, anomaly_records, audit_logs, ai_query_logs, ai_conversations, ai_messages, app_settings` (плюс таблицы ML-платформы и операций).
 
 Ключевые решения:
 - **Внутренний `animals.id`** не зависит от бизнес-идентификаторов. ИНЖ — основной внешний идентификатор (только если корректен); инв. № не уникален.
@@ -191,8 +194,11 @@ BACKEND_URL=http://localhost:8000 npm run dev      # http://localhost:3000
 | `SEED_IN_BACKGROUND` | Первичный импорт выполняет worker в фоне (API стартует сразу) | `false` (в compose — `true`) |
 | `FARM_TIMEZONE` | Часовой пояс фермы для календарных дат | `Asia/Almaty` |
 | `INZH_PATTERN` | Регулярное выражение корректного ИНЖ | `^KZT\d{9}$` |
-| `AI_PROVIDER` | `none`, `openai`, `openrouter`, `compatible` | `none` |
-| `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | Подключение LLM | — |
+| `AI_PROVIDER` | Устаревший способ подключить LLM переменными окружения: `none`, `openai`, `openrouter`, `compatible` (предпочтительно — «Настройки → ИИ-провайдер») | `none` |
+| `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | Подключение LLM через окружение (режим «гибридный», передаётся только текст вопроса) | — |
+| `AI_SECRETS_KEY` | Ключ Fernet для шифрования ключа API провайдера, сохранённого через интерфейс | пусто (сохранение ключа через интерфейс отключено) |
+| `AI_PROVIDER_ALLOWED_HOSTS` | Хосты внутренней сети, разрешённые как адрес провайдера | пусто |
+| `AI_RATE_PER_MINUTE`, `AI_RATE_PER_HOUR` | Лимит вопросов ассистенту на пользователя | 30 / 400 |
 | `AI_QUERY_TIMEOUT_MS`, `AI_MAX_ROWS` | Ограничения запросов ассистента | 5000 / 200 |
 | `AI_DATABASE_URL` | Необязательная отдельная роль БД (только SELECT) для запросов ассистента | пусто (основное подключение в READ ONLY транзакции) |
 | `ML_ARTIFACT_DIR` | Каталог версий моделей (том `ml` в Docker) | `backend/data/ml` |
@@ -219,7 +225,7 @@ BACKEND_URL=http://localhost:8000 npm run dev      # http://localhost:3000
 
 REST, JSON, ошибки в формате `{"error": {"status", "message", "fields"}, "detail"}`. Основные группы:
 
-`/api/auth` (+ `/config`) · `/api/identity/unresolved|{type}/{id}/candidates|{type}/{id}/resolve` · `/api/imports/{id}/dry-run|dataset|demo/purge` · `/api/animals` (+ `/{id}`, `/timeline`, `/reproduction`, `/calvings`, `/productivity`, `/health`, `/movements`, `/pedigree`, `/documents`, `/passport.pdf`, `/qr.png`, `/lookup`, `/export`) · `/api/reproduction` · `/api/calvings` · `/api/productivity` · `/api/veterinary` · `/api/veterinary-events` · `/api/milk-safety` · `/api/movements` · `/api/departures` · `/api/herd/dashboard|analytics|screening` · `/api/anomalies` · `/api/imports` · `/api/reports/*` · `/api/ai/query|status|history` · `/api/audit` · `/api/settings` · `/api/dictionaries` · `/api/public/verify/{token}` · `/api/health` (liveness) · `/api/health/ready` (готовность по компонентам).
+`/api/auth` (+ `/config`) · `/api/identity/unresolved|{type}/{id}/candidates|{type}/{id}/resolve` · `/api/imports/{id}/dry-run|dataset|demo/purge` · `/api/animals` (+ `/{id}`, `/timeline`, `/reproduction`, `/calvings`, `/productivity`, `/health`, `/movements`, `/pedigree`, `/documents`, `/passport.pdf`, `/qr.png`, `/lookup`, `/export`) · `/api/reproduction` · `/api/calvings` · `/api/productivity` · `/api/veterinary` · `/api/veterinary-events` · `/api/milk-safety` · `/api/movements` · `/api/departures` · `/api/herd/dashboard|analytics|screening` · `/api/anomalies` · `/api/imports` · `/api/reports/*` · `/api/ai/query|status|history|conversations|provider|diagnostics` · `/api/audit` · `/api/settings` · `/api/dictionaries` · `/api/public/verify/{token}` · `/api/health` (liveness) · `/api/health/ready` (готовность по компонентам).
 
 Полная интерактивная документация — `/api/docs`.
 

@@ -206,7 +206,7 @@ def test_ai_respects_rbac_and_is_read_only(client):
     r = client.post("/api/ai/query", json={"question": "Сколько случаев мастита в 2025 году?"}, headers=op).json()
     assert r["status"] == "forbidden"
     r = client.post("/api/ai/query", json={"question": "Сколько животных находится в группе Дойное 1?"}, headers=zoo).json()
-    assert r["status"] == "ok" and r["sql"].lower().startswith("select")
+    assert r["status"] == "ok" and r["sql"] and all(q.lower().startswith("select") for q in r["sql"])
 
 
 def test_pdf_and_qr(client):
