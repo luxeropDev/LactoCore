@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { msgMap } from "@/i18n";
 
 /**
  * Single theme system for the whole app: <html data-theme="light|dark|system">, CSS variables in
@@ -60,4 +61,4 @@ export function useTheme() {
   return { theme, apply: applyTheme };
 }
 
-export const THEME_LABELS: Record<Theme, string> = { light: "Светлая", dark: "Тёмная", system: "Как в системе" };
+export const THEME_LABELS: Record<Theme, string> = msgMap({ light: "Светлая", dark: "Тёмная", system: "Как в системе" });

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.core.clock import farm_today
 from app.core.config import get_settings
 from app.core.permissions import ROLE_LABELS, Role
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.db.session import SessionLocal
 from app.etl.demo_workbook import generate_demo_workbook
 from app.etl.pipeline import ImportPipeline, build_preview, ensure_dictionaries
@@ -24,9 +24,12 @@ from app.models import Animal, ImportJob, MilkRestriction, User, VeterinaryRecor
 from app.models import Role as RoleModel
 from app.services.audit import audit
 
-log = logging.getLogger("boviid.seed")
+log = logging.getLogger("lactocore.seed")
 
-DEMO_PASSWORD = "BoviID2026!"
+# Published password of the demo accounts (demo/evaluation environments only; disabled in production).
+DEMO_PASSWORD = "LactoCore2026!"
+# Password published before the rename; demo accounts still using it are moved to DEMO_PASSWORD on start-up.
+LEGACY_DEMO_PASSWORD = "BoviID2026!"
 DEMO_USERS = [
     ("zootech", "Айгуль Сапарова", "Главный зоотехник", Role.ZOOTECH),
     ("vet", "Ерлан Жумабаев", "Ветеринарный врач", Role.VET),
@@ -49,8 +52,13 @@ def seed_users(db) -> None:
     """Demo accounts (documented password). Only for demo/pilot evaluation environments."""
     roles = seed_roles(db)
     for username, name, position, role in DEMO_USERS:
-        if not db.scalar(select(User).where(User.username == username)):
+        user = db.scalar(select(User).where(User.username == username))
+        if not user:
             db.add(User(username=username, full_name=name, position=position, password_hash=hash_password(DEMO_PASSWORD), roles=[roles[role.value]]))
+        elif verify_password(LEGACY_DEMO_PASSWORD, user.password_hash):
+            # only an account still on the old *published* demo password is updated — a changed password is never touched
+            user.password_hash = hash_password(DEMO_PASSWORD)
+            log.info("demo account %s moved to the current demo password", username)
     db.flush()
 
 

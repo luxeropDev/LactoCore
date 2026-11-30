@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.permissions import P, permissions_for
 from app.core.security import decode_token
 from app.db.session import get_db
@@ -45,6 +46,9 @@ def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Срок действия токена истёк") from None
     except jwt.InvalidTokenError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Недействительный токен") from None
+    if data.get("demo") and not get_settings().demo_login_enabled:
+        # a session opened through the demo role selector ends when DEMO_MODE is switched off
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Демо-сессия недействительна: демо-режим отключён")
     user = db.get(User, int(data["sub"]))
     if not user or not user.is_active or user.token_version != data.get("ver"):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Пользователь недоступен")

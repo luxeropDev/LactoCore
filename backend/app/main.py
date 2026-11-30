@@ -25,6 +25,7 @@ from app.api.routes import (
     tasks,
 )
 from app.core.config import get_settings
+from app.core.i18n import LocalizationMiddleware
 from app.db.session import engine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -70,21 +71,23 @@ def recover_interrupted_imports() -> None:
                                    error="Импорт прерван перезапуском сервера. Данные не записаны; запустите импорт повторно.")).rowcount
             db.commit()
             if n:
-                logging.getLogger("boviid").warning("marked %s interrupted import job(s) as failed", n)
+                logging.getLogger("lactocore").warning("marked %s interrupted import job(s) as failed", n)
     except Exception:  # database not migrated yet etc. — never block startup
-        logging.getLogger("boviid").exception("could not check interrupted imports")
+        logging.getLogger("lactocore").exception("could not check interrupted imports")
 
 
 app = FastAPI(
     lifespan=lifespan,
     title="LactoCore API",
-    version="2.0.0",
+    version="3.0.0",
     description="Цифровой паспорт КРС: реестр, история событий, импорт Excel, контроль качества данных, аналитика и безопасный ИИ-ассистент.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
 )
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# Kazakh UI: translate server-generated texts of JSON responses (Accept-Language: kk). Russian responses pass through.
+app.add_middleware(LocalizationMiddleware)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -106,7 +109,7 @@ async def validation_error(_: Request, exc: RequestValidationError):
 
 @app.exception_handler(Exception)
 async def unhandled(_: Request, exc: Exception):
-    logging.getLogger("boviid").exception("Unhandled error")
+    logging.getLogger("lactocore").exception("Unhandled error")
     return JSONResponse({"error": {"status": 500, "message": "Внутренняя ошибка сервера"}, "detail": "Внутренняя ошибка сервера"}, status_code=500)
 
 

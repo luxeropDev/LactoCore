@@ -7,16 +7,18 @@ import { BarList, TrendChart } from "@/components/charts/Charts";
 import { Pill } from "@/components/ui/Badges";
 import { cx, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
 import { type Answer, BASIS_LABEL, type Block, type EvidenceItem, type MetricItem, type ModelMeta } from "./types";
+import { useI18n, t, msg } from "@/i18n";
 
 function cell(v: unknown, type?: string | null) {
   if (v === null || v === undefined || v === "") return "—";
   if (type === "date" && typeof v === "string") return fmtDate(v);
   if (typeof v === "number") return fmtNum(v, Number.isInteger(v) ? 0 : Math.abs(v) < 10 ? 2 : 1);
-  if (typeof v === "boolean") return v ? "да" : "нет";
+  if (typeof v === "boolean") return v ? t("да") : t("нет");
   return String(v);
 }
 
 export function Metrics({ items }: { items: MetricItem[] }) {
+  const { t } = useI18n();
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
       {items.map((m) => (
@@ -33,7 +35,7 @@ export function Metrics({ items }: { items: MetricItem[] }) {
               {m.delta_pct != null && ` · ${m.delta_pct > 0 ? "+" : ""}${fmtNum(m.delta_pct, 1)}%`}
             </div>
           )}
-          {m.basis === "ml" && <div className="mt-0.5 text-[10.5px] text-accent">оценка модели</div>}
+          {m.basis === "ml" && <div className="mt-0.5 text-[10.5px] text-accent">{t("оценка модели")}</div>}
         </div>
       ))}
     </div>
@@ -52,6 +54,7 @@ function exportCsv(b: Extract<Block, { type: "table" }>) {
 }
 
 export function TableBlock({ b }: { b: Extract<Block, { type: "table" }> }) {
+  const { t } = useI18n();
   const [all, setAll] = useState(false);
   const rows = all ? b.rows : b.rows.slice(0, 10);
   const links = b.rows.length > 0 && "animal_id" in b.rows[0];
@@ -59,7 +62,7 @@ export function TableBlock({ b }: { b: Extract<Block, { type: "table" }> }) {
     <div className="card overflow-hidden">
       <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
         <div className="text-[13px] font-medium">{b.title}</div>
-        {b.basis && b.basis !== "calc" && <Pill tone={BASIS_LABEL[b.basis].tone}>{BASIS_LABEL[b.basis].label}</Pill>}
+        {b.basis && b.basis !== "calc" && <Pill tone={BASIS_LABEL[b.basis].tone}>{t(BASIS_LABEL[b.basis].label)}</Pill>}
       </div>
       <div className="scroll-thin overflow-x-auto">
         <table className="table dense">
@@ -68,7 +71,7 @@ export function TableBlock({ b }: { b: Extract<Block, { type: "table" }> }) {
               {b.columns.map((c) => (
                 <th key={c.key}>{c.label}</th>
               ))}
-              {links && <th aria-label="Паспорт" />}
+              {links && <th aria-label={t("Паспорт")} />}
             </tr>
           </thead>
           <tbody>
@@ -83,7 +86,7 @@ export function TableBlock({ b }: { b: Extract<Block, { type: "table" }> }) {
                   <td>
                     {r.animal_id != null && (
                       <Link href={`/animals/${r.animal_id}`} className="text-[12.5px] whitespace-nowrap text-accent hover:underline">
-                        Паспорт →
+                        {t("Паспорт →")}
                       </Link>
                     )}
                   </td>
@@ -95,13 +98,13 @@ export function TableBlock({ b }: { b: Extract<Block, { type: "table" }> }) {
       </div>
       <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[12px] text-ink-3">
         <span className="tnum">
-          {b.rows.length < b.total ? `показано ${b.rows.length} из ${b.total}` : `${b.total} строк`}
-          {b.truncated ? " · список ограничен" : ""}
+          {b.rows.length < b.total ? t("показано {length} из {total}", { length: b.rows.length, total: b.total }) : t("{total} строк", { total: b.total })}
+          {b.truncated ? t(" · список ограничен") : ""}
         </span>
         <span className="flex gap-1">
           {b.rows.length > 10 && (
             <button className="btn btn-ghost btn-sm" onClick={() => setAll((x) => !x)}>
-              {all ? "Свернуть" : `Показать все (${b.rows.length})`}
+              {all ? t("Свернуть") : t("Показать все ({length})", { length: b.rows.length })}
             </button>
           )}
           <button className="btn btn-ghost btn-sm" onClick={() => exportCsv(b)}>
@@ -129,15 +132,16 @@ export function ChartBlock({ b }: { b: Extract<Block, { type: "chart" }> }) {
 }
 
 const STATE: Record<ModelMeta["state"], { label: string; tone: "ok" | "warn" | "neutral" | "crit" }> = {
-  deployed: { label: "развёрнута", tone: "ok" },
-  failed_gate: { label: "не прошла проверку качества", tone: "warn" },
-  not_deployed: { label: "не развёрнута", tone: "neutral" },
-  not_trained: { label: "не обучена", tone: "neutral" },
-  training: { label: "обучается", tone: "neutral" },
-  failed: { label: "ошибка обучения", tone: "crit" },
+  deployed: { label: msg("развёрнута"), tone: "ok" },
+  failed_gate: { label: msg("не прошла проверку качества"), tone: "warn" },
+  not_deployed: { label: msg("не развёрнута"), tone: "neutral" },
+  not_trained: { label: msg("не обучена"), tone: "neutral" },
+  training: { label: msg("обучается"), tone: "neutral" },
+  failed: { label: msg("ошибка обучения"), tone: "crit" },
 };
 
 export function ModelCards({ models }: { models: ModelMeta[] }) {
+  const { t } = useI18n();
   return (
     <div className="grid gap-2 md:grid-cols-2">
       {models.map((m) => (
@@ -147,29 +151,29 @@ export function ModelCards({ models }: { models: ModelMeta[] }) {
             <div className="min-w-0 flex-1">
               <div className="font-medium text-ink">{m.title}</div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <Pill tone={STATE[m.state].tone}>{STATE[m.state].label}</Pill>
-                {m.version != null && <span className="text-ink-3">версия {m.version}</span>}
-                {m.data_origin && m.data_origin !== "real" && <Pill tone="warn">обучена на демо-данных</Pill>}
-                {m.stale && <Pill tone="warn">прогнозы устарели</Pill>}
+                <Pill tone={STATE[m.state].tone}>{t(STATE[m.state].label)}</Pill>
+                {m.version != null && <span className="text-ink-3">{t("версия {version}", { version: m.version })}</span>}
+                {m.data_origin && m.data_origin !== "real" && <Pill tone="warn">{t("обучена на демо-данных")}</Pill>}
+                {m.stale && <Pill tone="warn">{t("прогнозы устарели")}</Pill>}
               </div>
             </div>
           </div>
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-ink-2">
             {m.predictions_as_of && (
               <>
-                <dt className="text-ink-3">Прогнозы на</dt>
-                <dd>{fmtDate(m.predictions_as_of)} · {fmtNum(m.predictions ?? 0)} шт.</dd>
+                <dt className="text-ink-3">{t("Прогнозы на")}</dt>
+                <dd>{t("{predictions_as_of} · {v} шт.", { predictions_as_of: fmtDate(m.predictions_as_of), v: fmtNum(m.predictions ?? 0) })}</dd>
               </>
             )}
             {m.trained_at && (
               <>
-                <dt className="text-ink-3">Обучена</dt>
+                <dt className="text-ink-3">{t("Обучена")}</dt>
                 <dd>{fmtDateTime(m.trained_at)}</dd>
               </>
             )}
             {m.metrics && Object.keys(m.metrics).length > 0 && (
               <>
-                <dt className="text-ink-3">Качество (тест)</dt>
+                <dt className="text-ink-3">{t("Качество (тест)")}</dt>
                 <dd className="tnum">
                   {Object.entries(m.metrics)
                     .filter(([k]) => k !== "n")
@@ -179,8 +183,8 @@ export function ModelCards({ models }: { models: ModelMeta[] }) {
               </>
             )}
           </dl>
-          {m.failed_checks && m.failed_checks.length > 0 && <div className="mt-1.5 text-warn">Не пройдено: {m.failed_checks.join("; ")}</div>}
-          {m.purpose && <div className="mt-1.5 text-ink-3">Назначение: {m.purpose}</div>}
+          {m.failed_checks && m.failed_checks.length > 0 && <div className="mt-1.5 text-warn">{t("Не пройдено: {v}", { v: m.failed_checks.join("; ") })}</div>}
+          {m.purpose && <div className="mt-1.5 text-ink-3">{t("Назначение: {purpose}", { purpose: m.purpose })}</div>}
         </div>
       ))}
     </div>
@@ -188,21 +192,22 @@ export function ModelCards({ models }: { models: ModelMeta[] }) {
 }
 
 export function Evidence({ items }: { items: EvidenceItem[] }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-xl border border-line">
       <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] text-ink-2 hover:text-ink" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <FileSearch size={14} /> Доказательная база ({items.length})
+        <FileSearch size={14} />{" "}{t("Доказательная база ({length})", { length: items.length })}
         <ChevronDown size={14} className={cx("ml-auto transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <ul className="space-y-1.5 border-t border-line px-3 py-2 text-[12.5px]">
           {items.map((e, i) => (
             <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <Pill tone={BASIS_LABEL[e.basis]?.tone ?? "neutral"}>{BASIS_LABEL[e.basis]?.label ?? e.basis}</Pill>
+              <Pill tone={BASIS_LABEL[e.basis]?.tone ?? "neutral"}>{BASIS_LABEL[e.basis] ? t(BASIS_LABEL[e.basis].label) : e.basis}</Pill>
               <span className="text-ink">{e.claim}:</span>
               <span className="tnum font-medium">{e.value}</span>
-              {e.comparison && <span className="text-ink-3">(база сравнения: {e.comparison})</span>}
+              {e.comparison && <span className="text-ink-3">{t("(база сравнения: {comparison})", { comparison: e.comparison })}</span>}
               <span className="text-ink-3">
                 {[e.period, e.n != null ? `n = ${fmtNum(e.n)}` : null, e.source].filter(Boolean).join(" · ")}
               </span>
@@ -215,17 +220,18 @@ export function Evidence({ items }: { items: EvidenceItem[] }) {
 }
 
 export function Recommendations({ items, onAsk }: { items: { text: string; because?: string; query?: string }[]; onAsk: (q: string) => void }) {
+  const { t } = useI18n();
   return (
     <div className="rounded-xl border border-line px-3 py-2.5">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium"><Lightbulb size={14} className="text-warn" /> Что проверить</div>
+      <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-medium"><Lightbulb size={14} className="text-warn" />{" "}{t("Что проверить")}</div>
       <ul className="space-y-1.5 text-[13px]">
         {items.map((r) => (
           <li key={r.text} className="flex flex-wrap items-baseline gap-x-2">
             <span>{r.text}</span>
-            {r.because && <span className="text-[12px] text-ink-3">основание: {r.because}</span>}
+            {r.because && <span className="text-[12px] text-ink-3">{t("основание: {because}", { because: r.because })}</span>}
             {r.query && (
               <button className="text-[12px] text-accent hover:underline" onClick={() => onAsk(r.query!)}>
-                Спросить →
+                {t("Спросить →")}
               </button>
             )}
           </li>

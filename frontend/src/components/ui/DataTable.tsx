@@ -4,6 +4,7 @@ import { type ColumnDef, flexRender, getCoreRowModel, type RowSelectionState, us
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { cx } from "@/lib/format";
 import { Empty, ErrorState, Skeleton } from "./States";
+import { useI18n, t } from "@/i18n";
 
 export type Col<T> = ColumnDef<T, unknown> & { meta?: { sortKey?: string; align?: "right" | "center"; width?: number | string; className?: string } };
 
@@ -40,6 +41,7 @@ export function DataTable<T>({
   footer?: React.ReactNode;
   minWidth?: number;
 }) {
+  const { t } = useI18n();
   const table = useReactTable({
     data: data || [],
     columns,
@@ -122,7 +124,7 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
-      {!showSkeleton && data && data.length === 0 && (empty || <Empty title="Нет записей" text="Измените фильтры или период." />)}
+      {!showSkeleton && data && data.length === 0 && (empty || <Empty title={t("Нет записей")} text={t("Измените фильтры или период.")} />)}
       {footer}
     </div>
   );
@@ -135,7 +137,7 @@ export function selectColumn<T>(): Col<T> {
     header: ({ table }) => (
       <input
         type="checkbox"
-        aria-label="Выбрать все"
+        aria-label={t("Выбрать все")}
         className="size-3.5 accent-[var(--accent)]"
         checked={table.getIsAllRowsSelected()}
         onChange={table.getToggleAllRowsSelectedHandler()}
@@ -144,7 +146,7 @@ export function selectColumn<T>(): Col<T> {
     cell: ({ row }) => (
       <input
         type="checkbox"
-        aria-label="Выбрать"
+        aria-label={t("Выбрать")}
         className="size-3.5 accent-[var(--accent)]"
         checked={row.getIsSelected()}
         onClick={(e) => e.stopPropagation()}

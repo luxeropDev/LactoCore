@@ -1,3 +1,4 @@
+import { currentLang, t } from "@/i18n";
 /**
  * API client. The access token lives only in memory; the refresh token is an httpOnly
  * cookie scoped to /api/auth, so it is never readable by scripts. On 401 the client
@@ -54,7 +55,7 @@ export function qs(q?: Query): string {
 }
 
 async function parseError(r: Response): Promise<ApiError> {
-  let msg = `Ошибка ${r.status}`;
+  let msg = t("Ошибка {status}", { status: r.status });
   let fields;
   try {
     const d = await r.json();
@@ -69,6 +70,8 @@ async function parseError(r: Response): Promise<ApiError> {
 export async function request(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
   const headers = new Headers(init.headers);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  // the backend translates server-generated texts (errors, labels, assistant answers) for the Kazakh UI
+  headers.set("Accept-Language", currentLang());
   const r = await fetch(path, { ...init, headers, credentials: "same-origin" });
   if (r.status === 401 && retry && !path.startsWith("/api/auth/")) {
     if (await refreshSession()) return request(path, init, false);

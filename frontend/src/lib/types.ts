@@ -6,6 +6,8 @@ export type User = {
   roles: string[];
   role_labels: string[];
   permissions: string[];
+  /** true when the session was opened through the demo role selector (DEMO_MODE) */
+  demo_session?: boolean;
 };
 
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number };

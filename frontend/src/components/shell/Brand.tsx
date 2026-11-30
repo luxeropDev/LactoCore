@@ -1,3 +1,4 @@
+import { useI18n } from "@/i18n";
 /** LactoCore mark: a livestock ear tag with an ID stroke. */
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
@@ -12,13 +13,14 @@ export function BrandMark({ size = 28 }: { size?: number }) {
 }
 
 export function Brand({ collapsed }: { collapsed?: boolean }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-2.5">
       <BrandMark />
       {!collapsed && (
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-[-0.02em]">LactoCore</div>
-          <div className="text-[11px] text-ink-3">Цифровой паспорт КРС</div>
+          <div className="text-[11px] text-ink-3">{t("Цифровой паспорт КРС")}</div>
         </div>
       )}
     </div>

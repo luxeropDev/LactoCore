@@ -9,6 +9,7 @@ import { useApi } from "@/hooks/useApi";
 import type { AnimalBrief, Dictionaries, Page } from "@/lib/types";
 import Link from "next/link";
 import { ResolutionPill } from "@/components/ui/Badges";
+import { useI18n, t, tData } from "@/i18n";
 
 export type JournalFilters = Record<string, string>;
 
@@ -40,6 +41,7 @@ export function Journal<T extends { id: number }>({
   onExport?: (f: JournalFilters) => void;
   withGroup?: boolean;
 }) {
+  const { t } = useI18n();
   const sp = useSearchParams();
   const router = useRouter();
   const [f, setF] = useState<JournalFilters>({ ...defaultFilters, ...Object.fromEntries([...sp.entries()].filter(([k]) => k !== "new")) });
@@ -68,7 +70,7 @@ export function Journal<T extends { id: number }>({
           <>
             {onExport && (
               <button className="btn btn-secondary" onClick={() => onExport(f)}>
-                <Download size={15} /> Экспорт
+                <Download size={15} />{" "}{t("Экспорт")}
               </button>
             )}
             {canCreate && CreateDialog && (
@@ -84,27 +86,27 @@ export function Journal<T extends { id: number }>({
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
           <div className="relative min-w-[220px] flex-1">
             <Search size={15} className="absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
-            <input className="input pl-9" placeholder="Инв. №, ИНЖ или кличка" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input pl-9" placeholder={t("Инв. №, ИНЖ или кличка")} value={q} onChange={(e) => setQ(e.target.value)} />
             {q && (
-              <button className="absolute top-1/2 right-2.5 -translate-y-1/2 text-ink-3" onClick={() => setQ("")} aria-label="Очистить">
+              <button className="absolute top-1/2 right-2.5 -translate-y-1/2 text-ink-3" onClick={() => setQ("")} aria-label={t("Очистить")}>
                 <X size={14} />
               </button>
             )}
           </div>
           <label className="flex items-center gap-1.5 text-[12.5px] text-ink-3">
-            с
+            {t("с")}
             <input type="date" className="input w-[150px]" value={f.date_from || ""} onChange={(e) => set("date_from", e.target.value)} />
           </label>
           <label className="flex items-center gap-1.5 text-[12.5px] text-ink-3">
-            по
+            {t("по")}
             <input type="date" className="input w-[150px]" value={f.date_to || ""} onChange={(e) => set("date_to", e.target.value)} />
           </label>
           {withGroup && (
-            <select className="input w-auto" value={f.group_id || ""} onChange={(e) => set("group_id", e.target.value)} aria-label="Текущая группа животного">
-              <option value="">Все группы</option>
+            <select className="input w-auto" value={f.group_id || ""} onChange={(e) => set("group_id", e.target.value)} aria-label={t("Текущая группа животного")}>
+              <option value="">{t("Все группы")}</option>
               {dicts.data?.groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name}
+                  {tData(g.name)}
                 </option>
               ))}
             </select>
@@ -118,7 +120,7 @@ export function Journal<T extends { id: number }>({
                 setQ("");
               }}
             >
-              Сбросить
+              {t("Сбросить")}
             </button>
           )}
         </div>
@@ -150,12 +152,12 @@ export function Journal<T extends { id: number }>({
 export function animalCol<T extends { animal?: AnimalBrief | null; resolution?: { status: string; note: string | null; inventory_raw: string | null } }>(): Col<T> {
   return {
     id: "animal",
-    header: "Животное",
+    header: t("Животное"),
     cell: ({ row: { original: r } }) =>
       r.animal ? (
         <Link href={`/animals/${r.animal.id}`} className="group block min-w-0" onClick={(e) => e.stopPropagation()}>
           <span className="tnum font-semibold group-hover:text-accent">№ {r.animal.inventory_number}</span>
-          <span className="text-ink-2"> · {r.animal.name || "без клички"}</span>
+          <span className="text-ink-2"> · {r.animal.name || t("без клички")}</span>
           {r.resolution && r.resolution.status !== "resolved" && r.resolution.status !== "manual" && (
             <span className="ml-2">
               <ResolutionPill status={r.resolution.status} note={r.resolution.note} />
@@ -164,7 +166,7 @@ export function animalCol<T extends { animal?: AnimalBrief | null; resolution?: 
         </Link>
       ) : (
         <span className="flex items-center gap-2">
-          <span className="tnum text-ink-2">инв. «{r.resolution?.inventory_raw || "—"}»</span>
+          <span className="tnum text-ink-2">{t("инв. «")}{r.resolution?.inventory_raw || "—"}»</span>
           {r.resolution && <ResolutionPill status={r.resolution.status} note={r.resolution.note} />}
         </span>
       ),

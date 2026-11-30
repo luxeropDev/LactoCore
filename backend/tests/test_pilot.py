@@ -170,7 +170,7 @@ def client(imported):
 
 
 def _token(client, user):
-    r = client.post("/api/auth/login", json={"username": user, "password": "BoviID2026!"})
+    r = client.post("/api/auth/login", json={"username": user, "password": "LactoCore2026!"})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -268,11 +268,11 @@ def test_alembic_migrations_match_models():
 
     from tests.conftest import TEST_DB
 
-    url = TEST_DB.rsplit("/", 1)[0] + "/boviid_migrations_check"
+    url = TEST_DB.rsplit("/", 1)[0] + "/lactocore_migrations_check"
     base = TEST_DB.replace("postgresql+psycopg://", "postgresql://").rsplit("/", 1)[0]
     with psycopg.connect(base + "/postgres", autocommit=True) as c:
-        c.execute("drop database if exists boviid_migrations_check")
-        c.execute("create database boviid_migrations_check")
+        c.execute("drop database if exists lactocore_migrations_check")
+        c.execute("create database lactocore_migrations_check")
     env = {**os.environ, "DATABASE_URL": url}
     r = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -307,5 +307,6 @@ def test_dashboard_hides_audit_activity_from_non_managers(client):
     op, mgr = _token(client, "operator"), _token(client, "manager")
     assert client.get("/api/herd/dashboard", headers=op).json()["recent_actions"] == []
     assert client.get("/api/herd/dashboard", headers=mgr).json()["recent_actions"]  # logins/imports are audited
-    cfg = client.get("/api/auth/config").json()  # public: only says whether demo accounts exist
-    assert set(cfg) == {"demo_users", "app"}
+    cfg = client.get("/api/auth/config").json()  # public: only says whether demo accounts / the demo role selector exist
+    assert set(cfg) == {"demo_users", "demo_mode", "demo_roles", "app"}
+    assert cfg["demo_mode"] is False and cfg["demo_roles"] == []  # DEMO_MODE is off by default: nothing else is disclosed

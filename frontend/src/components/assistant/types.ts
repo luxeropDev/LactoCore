@@ -1,3 +1,4 @@
+import { msg } from "@/i18n";
 export type Basis = "fact" | "calc" | "rule" | "ml" | "none";
 export type Column = { key: string; label: string; type?: string | null };
 
@@ -73,6 +74,8 @@ export type Answer = {
   mode: { configured: string; used: string; provider_model: string | null; notes: string[] };
   engine: string;
   duration_ms: number;
+  /** present for non-Russian UI: whether every generated sentence had a translation template */
+  language?: { requested: string; complete: boolean; untranslated_phrases: number };
 };
 
 export type Msg = { id: string; role: "user" | "assistant"; text: string; answer?: Answer; error?: string; pending?: boolean };
@@ -96,9 +99,9 @@ export type ConversationView = {
 };
 
 export const BASIS_LABEL: Record<Basis, { label: string; tone: "neutral" | "info" | "accent" | "warn" }> = {
-  fact: { label: "Факт учёта", tone: "neutral" },
-  calc: { label: "Расчёт по данным", tone: "info" },
-  rule: { label: "Правило (не ML)", tone: "warn" },
-  ml: { label: "ML-модель", tone: "accent" },
+  fact: { label: msg("Факт учёта"), tone: "neutral" },
+  calc: { label: msg("Расчёт по данным"), tone: "info" },
+  rule: { label: msg("Правило (не ML)"), tone: "warn" },
+  ml: { label: msg("ML-модель"), tone: "accent" },
   none: { label: "—", tone: "neutral" },
 };

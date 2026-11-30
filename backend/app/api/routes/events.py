@@ -128,6 +128,13 @@ def list_inseminations(date_from: date | None = None, date_to: date | None = Non
 
 @router.get("/api/reproduction/summary")
 def reproduction_summary(db: Session = Depends(get_db), _: CurrentUser = Depends(require(P.REPRO_READ))):
+    """Dashboard reproduction tile (docs/metrics.md).
+
+    Year = calendar year of the data reference date (data_as_of). inseminations = all inseminations of that year;
+    diagnosed = those with at least one ultrasound result; conception_rate = pregnant / diagnosed (inseminations without a
+    recorded ultrasound are excluded from the denominator — never assumed open). awaiting_diagnosis = inseminations of
+    active animals performed 28–90 days before data_as_of that still have no ultrasound result.
+    """
     as_of = data_as_of(db)
     year = as_of.year
     has = func.count(func.distinct(UltrasoundResult.insemination_id)).filter(UltrasoundResult.result.is_not(None))
@@ -684,6 +691,10 @@ def list_restrictions(status: Literal["active", "all", "closed"] = "active", q: 
     rows = db.scalars(stmt.order_by(MilkRestriction.status, MilkRestriction.end_date.asc().nulls_last())).all()
     animals = {a.id: S.animal_brief(a) for a in db.scalars(select(Animal).where(Animal.id.in_({r.animal_id for r in rows})))} if rows else {}
     items = [{**S.restriction(r), "animal": animals.get(r.animal_id)} for r in rows]
+    # Counts shown in the header bell, the milk-safety page and «Ограничения на молоко сегодня» (docs/metrics.md):
+    # active = status 'active' and not past its confirmed end date (no end date = open-ended, counts as active);
+    # expired_open = status still 'active' but end_date < farm today — milk stays restricted until a vet lifts it;
+    # ending_soon = active with ≤ 2 days left. Dates use FARM_TIMEZONE.
     active = [i for i in items if i["effective_status"] == "active"]
     return {"items": items, "today": today.isoformat(), "counts": {"active": len(active), "expired_open": sum(1 for i in items if i["effective_status"] == "expired"),
                                                                    "ending_soon": sum(1 for i in active if i["days_left"] is not None and i["days_left"] <= 2)}}

@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { cx } from "@/lib/format";
 import type { RegistryRow } from "@/lib/types";
 import { StatusPill } from "./Badges";
+import { useI18n } from "@/i18n";
 
 /** Async combobox to pick an animal by inventory number, INZh or name. */
 export function AnimalPicker({
@@ -13,7 +14,7 @@ export function AnimalPicker({
   onChange,
   activeOnly = true,
   invalid,
-  placeholder = "Инв. №, ИНЖ или кличка",
+  placeholder,
 }: {
   value: RegistryRow | null;
   onChange: (a: RegistryRow | null) => void;
@@ -21,6 +22,8 @@ export function AnimalPicker({
   invalid?: boolean;
   placeholder?: string;
 }) {
+  const { t } = useI18n();
+  placeholder ??= t("Инв. №, ИНЖ или кличка");
   const [q, setQ] = useState("");
   const [items, setItems] = useState<RegistryRow[]>([]);
   const [open, setOpen] = useState(false);
@@ -54,9 +57,9 @@ export function AnimalPicker({
       <div className="flex h-9 items-center justify-between gap-2 rounded-[var(--r-md)] border border-line-soft bg-fill px-3 text-[13.5px]">
         <span className="truncate">
           <span className="tnum font-medium">№ {value.inventory_number}</span>
-          <span className="text-ink-2"> · {value.name || "без клички"} · {value.group || "—"}</span>
+          <span className="text-ink-2"> · {value.name || t("без клички")} · {value.group || "—"}</span>
         </span>
-        <button type="button" className="text-ink-3 hover:text-ink" onClick={() => onChange(null)} aria-label="Сбросить">
+        <button type="button" className="text-ink-3 hover:text-ink" onClick={() => onChange(null)} aria-label={t("Сбросить")}>
           <X size={14} />
         </button>
       </div>
@@ -99,9 +102,9 @@ export function AnimalPicker({
               className={cx("flex w-full items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left text-[13px]", i === hi && "bg-fill")}
             >
               <span className="min-w-0">
-                <span className="tnum font-medium">№ {a.inventory_number}</span> <span className="text-ink-2">{a.name || "без клички"}</span>
+                <span className="tnum font-medium">№ {a.inventory_number}</span> <span className="text-ink-2">{a.name || t("без клички")}</span>
                 <span className="block truncate text-[11.5px] text-ink-3">
-                  {a.inzh || a.inzh_raw || "ИНЖ не указан"} · {a.group || "—"} · {a.age || ""}
+                  {a.inzh || a.inzh_raw || t("ИНЖ не указан")} · {a.group || "—"} · {a.age || ""}
                 </span>
               </span>
               <StatusPill status={a.status} />

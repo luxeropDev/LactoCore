@@ -2,6 +2,7 @@
 
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { cx, fmtMonth, fmtNum } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 /** Validated categorical order (see dataviz validator): green, blue, amber. Red is reserved for critical status. */
 export const SERIES = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"];
@@ -53,6 +54,7 @@ export function TrendChart({
   area?: boolean;
   xKey?: string;
 }) {
+  const { t } = useI18n();
   const id = `g-${dataKey}`;
   const Chart = area ? AreaChart : LineChart;
   return (
@@ -74,7 +76,7 @@ export function TrendChart({
             if (!active || !payload?.length) return null;
             const row = payload[0].payload as Record<string, number>;
             const rows: TipRow[] = [{ name: label, value: payload[0].value as number, color, unit, digits }];
-            if (row.tests != null) rows.push({ name: "Контрольных доек", value: row.tests, digits: 0 });
+            if (row.tests != null) rows.push({ name: t("Контрольных доек"), value: row.tests, digits: 0 });
             return <TipBox title={xKey === "month" ? fmtMonth(String(l)) : String(l)} rows={rows} />;
           }}
         />

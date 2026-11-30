@@ -102,7 +102,7 @@ def test_worker_healthcheck_reflects_heartbeat(tmp_path, monkeypatch):
 
 
 def test_refresh_cookie_renamed_with_legacy_compatibility(client):
-    r = client.post("/api/auth/login", json={"username": "manager", "password": "BoviID2026!"})
+    r = client.post("/api/auth/login", json={"username": "manager", "password": "LactoCore2026!"})
     assert r.status_code == 200
     tok = r.cookies.get("lactocore_refresh")
     assert tok and not r.cookies.get("boviid_refresh")
@@ -116,7 +116,7 @@ def test_refresh_cookie_renamed_with_legacy_compatibility(client):
 
 
 def test_exports_use_public_name(client):
-    h = {"Authorization": "Bearer " + client.post("/api/auth/login", json={"username": "manager", "password": "BoviID2026!"}).json()["access_token"]}
+    h = {"Authorization": "Bearer " + client.post("/api/auth/login", json={"username": "manager", "password": "LactoCore2026!"}).json()["access_token"]}
     r = client.get("/api/animals/export", headers=h, params={"fmt": "csv"})
     assert r.status_code == 200, r.text
     assert "lactocore-registry" in r.headers.get("content-disposition", "")

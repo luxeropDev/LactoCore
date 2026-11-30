@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-TEST_DB = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://boviid@localhost:5433/boviid_test")
+TEST_DB = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://lactocore@localhost:5433/lactocore_test")
 os.environ["DATABASE_URL"] = TEST_DB
 os.environ.setdefault("JWT_SECRET", "test-secret-test-secret-test-secret-42")
 os.environ["SEED_DEMO"] = "false"

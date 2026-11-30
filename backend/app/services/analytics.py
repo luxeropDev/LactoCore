@@ -42,7 +42,12 @@ def _has_demo(db: Session) -> bool:
 
 
 def data_as_of(db: Session) -> date:
-    """Latest operational record date — the dataset may end before today."""
+    """Reference date of every dashboard metric ("as of").
+
+    = the latest event date found in milk_measurements, calvings, inseminations and group_movements, capped at the farm's
+    "today" (FARM_TIMEZONE). Historical or demo datasets end in the past, so "last 30 days" means the 30 days before the
+    last recorded event, not before the wall-clock date. See docs/metrics.md.
+    """
     vals = [db.scalar(select(func.max(m.event_date))) for m in (MilkMeasurement, Calving, Insemination, GroupMovement)]
     vals = [v for v in vals if v]
     return min(max(vals), farm_today()) if vals else farm_today()
@@ -65,6 +70,14 @@ def status_distribution(db: Session) -> list[dict]:
 
 
 def monthly_productivity(db: Session, months: int | None = 24) -> list[dict]:
+    """Monthly averages of control milkings (raw facts aggregated; not a model output).
+
+    Source: milk_measurements with is_valid = true (values outside physiological ranges are excluded at import).
+    avg_* = arithmetic mean per calendar month over all valid tests; ``tests`` = number of tests, ``cows`` = distinct animals.
+    share_scc_over_200 = tests with scc_thousand > 200 / all valid tests of the month (tests without an SCC value stay in the
+    denominator, so the share is a lower bound when SCC is missing). Control milking = one cow's daily yield on the test day,
+    not the farm's total milk output.
+    """
     m = MilkMeasurement
     q = select(func.date_trunc("month", m.event_date).label("mon"), func.avg(m.milk_kg), func.avg(m.fat_pct), func.avg(m.protein_pct),
                func.avg(m.scc_thousand), func.count(), func.count(func.distinct(m.animal_id)),
@@ -82,6 +95,19 @@ def _r(v, nd):
 
 
 def dashboard(db: Session, months: int = 12) -> dict[str, Any]:
+    """Main-screen KPIs. Every figure is a count/aggregate over database records (no model outputs here).
+
+    Metric dictionary with sources, filters and caveats: docs/metrics.md. In short (status "active" = «В стаде»):
+    - active            animals.status = 'active' (excludes departed/sold/culled/dead and merged duplicates)
+    - dairy_cows        active females with at least one calving record (any date), whatever their current group
+    - lactating / dry   active animals whose current technological group has category 'lactating' / 'dry'
+    - heifers           active females without any calving, born ≥ 91 days before as_of (no birth date → not counted)
+    - calves            active animals (any sex) born within 91 days before as_of
+    - hospital          active animals whose current group code is 'HOSP'
+    - recent_calvings   calvings with event_date in (as_of − 30 days, as_of]
+    - dq_animals        distinct animals with at least one open data-quality finding (anomaly_records.status = 'open')
+    - active_restrictions  milk_restrictions with status 'active' and no end date or end_date ≥ farm today
+    """
     as_of = data_as_of(db)
     active = select(Animal).where(Animal.status == "active").subquery()
     total_active = db.scalar(select(func.count()).select_from(active))

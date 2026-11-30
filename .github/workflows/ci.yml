@@ -10,16 +10,16 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: boviid
+          POSTGRES_USER: lactocore
           POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5433:5432"]
         options: >-
-          --health-cmd "pg_isready -U boviid" --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-cmd "pg_isready -U lactocore" --health-interval 5s --health-timeout 5s --health-retries 20
     defaults:
       run:
         working-directory: backend
     env:
-      TEST_DATABASE_URL: postgresql+psycopg://boviid@localhost:5433/boviid_test
+      TEST_DATABASE_URL: postgresql+psycopg://lactocore@localhost:5433/lactocore_test
       REQUIRE_DB: "1"  # integration tests must run, never be skipped silently
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
       - run: ruff check app tests scripts
       - name: Migrations on a fresh database (upgrade → downgrade → upgrade)
         env:
-          DATABASE_URL: postgresql+psycopg://boviid@localhost:5433/boviid
+          DATABASE_URL: postgresql+psycopg://lactocore@localhost:5433/lactocore
         run: alembic upgrade head && alembic downgrade base && alembic upgrade head
       - run: pytest -q
 
@@ -51,4 +51,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - name: Localization (KZ/RU dictionaries in sync with the code)
+        run: npm run i18n:check
+      - run: npm test
       - run: npm run build

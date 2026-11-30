@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     farm_name: str = "Молочная ферма, Северо-Казахстанская область"
     environment: str = "development"
 
-    database_url: str = "postgresql+psycopg://boviid:boviid@localhost:5432/boviid"
+    # The Docker Compose stack passes DATABASE_URL explicitly; this default serves local development without Docker.
+    database_url: str = "postgresql+psycopg://lactocore:lactocore@localhost:5432/lactocore"
 
     jwt_secret: str = "change-me-in-production-please-32-bytes-min"
     jwt_algorithm: str = "HS256"
@@ -37,6 +38,10 @@ class Settings(BaseSettings):
     seed_demo: bool = True
     # Demo accounts with a published password. Never enable in production.
     seed_demo_users: bool | None = None  # default: on outside production
+    # Judge/demo convenience: role selector on the login page that signs in as one of the seeded demo accounts without
+    # typing a password. Off by default; refused in production; requires the demo accounts (SEED_DEMO_USERS).
+    # Tokens issued this way carry a "demo" claim and stop working as soon as DEMO_MODE is switched off.
+    demo_mode: bool = False
     seed_replace_demo: bool = False  # allow SEED_IMPORT_PATH to replace demo data already in the database
     seed_import_path: str | None = None  # path to the real workbook to import on first start
     # Run the first-start workbook import as a background job (the API starts serving immediately and
@@ -94,9 +99,16 @@ class Settings(BaseSettings):
                 problems.append("JWT_SECRET не задан или слишком короткий (нужно ≥ 32 случайных символов)")
             if self.demo_users_enabled:
                 problems.append("SEED_DEMO_USERS=true недопустимо в production: демо-пароль опубликован")
+            if self.demo_mode:
+                problems.append("DEMO_MODE=true недопустимо в production: вход по выбору роли без пароля")
             if not self.cookie_secure:
                 problems.append("COOKIE_SECURE должен быть true в production (только HTTPS)")
         return problems
+
+    @property
+    def demo_login_enabled(self) -> bool:
+        """Password-less role selector: explicit DEMO_MODE, never in production, only with the seeded demo accounts."""
+        return self.demo_mode and not self.is_production and self.demo_users_enabled
 
     @property
     def cors_origin_list(self) -> list[str]:

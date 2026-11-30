@@ -5,19 +5,21 @@ import { type Col, DataTable } from "@/components/ui/DataTable";
 import { PageHeader, Pagination } from "@/components/ui/States";
 import { useApi } from "@/hooks/useApi";
 import { fmtDateTime } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 type Row = { id: number; at: string; user: string; action: string; entity_type: string | null; entity_id: string | null; meta: Record<string, unknown> | null; ip: string | null };
 
-const cols: Col<Row>[] = [
-  { id: "at", header: "Время", meta: { width: 160 }, cell: ({ row: { original: r } }) => <span className="tnum">{fmtDateTime(r.at)}</span> },
-  { id: "u", header: "Пользователь", cell: ({ row: { original: r } }) => <span className="font-medium">{r.user}</span> },
-  { id: "a", header: "Действие", cell: ({ row: { original: r } }) => <span className="font-mono text-[12.5px]">{r.action}</span> },
-  { id: "e", header: "Объект", cell: ({ row: { original: r } }) => <span className="text-ink-2">{r.entity_type ? `${r.entity_type}${r.entity_id ? ` #${r.entity_id}` : ""}` : "—"}</span> },
-  { id: "m", header: "Детали", cell: ({ row: { original: r } }) => <span className="line-clamp-1 max-w-[420px] font-mono text-[11.5px] text-ink-3" title={JSON.stringify(r.meta)}>{r.meta ? JSON.stringify(r.meta) : "—"}</span> },
-  { id: "ip", header: "IP", cell: ({ row: { original: r } }) => <span className="tnum text-[12px] text-ink-3">{r.ip || "—"}</span> },
-];
 
 export default function AuditPage() {
+  const { t } = useI18n();
+  const cols: Col<Row>[] = [
+    { id: "at", header: t("Время"), meta: { width: 160 }, cell: ({ row: { original: r } }) => <span className="tnum">{fmtDateTime(r.at)}</span> },
+    { id: "u", header: t("Пользователь"), cell: ({ row: { original: r } }) => <span className="font-medium">{r.user}</span> },
+    { id: "a", header: t("Действие"), cell: ({ row: { original: r } }) => <span className="font-mono text-[12.5px]">{r.action}</span> },
+    { id: "e", header: t("Объект"), cell: ({ row: { original: r } }) => <span className="text-ink-2">{r.entity_type ? `${r.entity_type}${r.entity_id ? ` #${r.entity_id}` : ""}` : "—"}</span> },
+    { id: "m", header: t("Детали"), cell: ({ row: { original: r } }) => <span className="line-clamp-1 max-w-[420px] font-mono text-[11.5px] text-ink-3" title={JSON.stringify(r.meta)}>{r.meta ? JSON.stringify(r.meta) : "—"}</span> },
+    { id: "ip", header: "IP", cell: ({ row: { original: r } }) => <span className="tnum text-[12px] text-ink-3">{r.ip || "—"}</span> },
+  ];
   const [f, setF] = useState({ user: "", action: "", date_from: "", date_to: "" });
   const [page, setPage] = useState(1);
   const params = new URLSearchParams({ page: String(page), page_size: "50", ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) });
@@ -28,17 +30,17 @@ export default function AuditPage() {
   };
   return (
     <div className="anim-fade-up">
-      <PageHeader title="Журнал аудита" description="Входы, изменения данных, импорт, выгрузки и решения по качеству данных. Доступен руководителю. Журнал не редактируется из интерфейса." />
+      <PageHeader title={t("Журнал аудита")} description={t("Входы, изменения данных, импорт, выгрузки и решения по качеству данных. Доступен руководителю. Журнал не редактируется из интерфейса.")} />
       <div className="card overflow-hidden">
         <div className="flex flex-wrap gap-2 border-b border-line p-3">
           <select className="input w-auto" value={f.user} onChange={(e) => set("user", e.target.value)}>
-            <option value="">Все пользователи</option>
+            <option value="">{t("Все пользователи")}</option>
             {["zootech", "vet", "operator", "manager", "system"].map((u) => (
               <option key={u}>{u}</option>
             ))}
           </select>
           <select className="input w-auto" value={f.action} onChange={(e) => set("action", e.target.value)}>
-            <option value="">Все действия</option>
+            <option value="">{t("Все действия")}</option>
             {data?.actions.map((a) => (
               <option key={a}>{a}</option>
             ))}

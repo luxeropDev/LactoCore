@@ -4,12 +4,13 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.deps import CurrentUser, client_ip, get_current_user
+from app.core.deps import CurrentUser, bearer, client_ip, get_current_user
 from app.core.permissions import ROLE_LABELS, Role, permissions_for
 from app.core.security import (
     create_access_token,
@@ -44,12 +45,12 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-def user_payload(user: User) -> dict:
+def user_payload(user: User, demo: bool = False) -> dict:
     roles = user.role_codes
     return {
         "id": user.id, "username": user.username, "full_name": user.full_name, "position": user.position,
         "roles": roles, "role_labels": [ROLE_LABELS[Role(r)] for r in roles if r in Role._value2member_map_],
-        "permissions": sorted(permissions_for(roles)),
+        "permissions": sorted(permissions_for(roles)), "demo_session": demo,
     }
 
 
@@ -93,9 +94,12 @@ def refresh(response: Response, db: Session = Depends(get_db), lactocore_refresh
     user = db.get(User, int(data["sub"]))
     if not user or not user.is_active or user.token_version != data.get("ver"):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Сессия недействительна")
-    _set_refresh(response, create_refresh_token(user.id, user.token_version))  # rotate
-    return {"access_token": create_access_token(user.id, user.role_codes, user.token_version), "token_type": "bearer",
-            "expires_in": get_settings().access_token_minutes * 60, "user": user_payload(user)}
+    demo = bool(data.get("demo"))
+    if demo and not get_settings().demo_login_enabled:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Демо-сессия недействительна: демо-режим отключён")
+    _set_refresh(response, create_refresh_token(user.id, user.token_version, demo))  # rotate (a demo session stays a demo session)
+    return {"access_token": create_access_token(user.id, user.role_codes, user.token_version, demo), "token_type": "bearer",
+            "expires_in": get_settings().access_token_minutes * 60, "user": user_payload(user, demo)}
 
 
 @router.post("/logout", summary="Выход (отзыв всех токенов пользователя)")
@@ -108,12 +112,38 @@ def logout(response: Response, request: Request, current: CurrentUser = Depends(
     return {"ok": True}
 
 
-@router.get("/config", summary="Публичные параметры входа (включены ли демо-учётные записи)")
+@router.get("/config", summary="Публичные параметры входа (демо-учётные записи, демо-режим с выбором роли)")
 def auth_config():
     s = get_settings()
-    return {"demo_users": s.demo_users_enabled, "app": "LactoCore"}
+    return {"demo_users": s.demo_users_enabled, "demo_mode": s.demo_login_enabled,
+            "demo_roles": [r.value for r in DEMO_ACCOUNTS] if s.demo_login_enabled else [], "app": "LactoCore"}
+
+
+# Demo role selector → fixed, pre-seeded demo account. The client chooses a *role*, never a username, so the endpoint
+# cannot be used to sign in as any other user; the account's real roles and the normal RBAC apply to every request.
+DEMO_ACCOUNTS: dict[Role, str] = {Role.ZOOTECH: "zootech", Role.VET: "vet", Role.OPERATOR: "operator", Role.MANAGER: "manager"}
+
+
+class DemoLoginIn(BaseModel):
+    role: Role
+
+
+@router.post("/demo-login", summary="Демо-режим: вход по выбору роли без пароля (только при DEMO_MODE=true вне production)")
+def demo_login(body: DemoLoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    if not get_settings().demo_login_enabled:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Демо-режим отключён")
+    user = db.scalar(select(User).where(User.username == DEMO_ACCOUNTS[body.role]))
+    if not user or not user.is_active or body.role.value not in user.role_codes:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Демо-роль недоступна")
+    user.last_login_at = datetime.now(UTC)
+    audit(db, user, "auth.demo_login", "user", user.id, {"role": body.role.value}, client_ip(request))
+    db.commit()
+    _set_refresh(response, create_refresh_token(user.id, user.token_version, demo=True))
+    return {"access_token": create_access_token(user.id, user.role_codes, user.token_version, demo=True), "token_type": "bearer",
+            "expires_in": get_settings().access_token_minutes * 60, "user": user_payload(user, demo=True)}
 
 
 @router.get("/me", summary="Текущий пользователь и его права")
-def me(current: CurrentUser = Depends(get_current_user)):
-    return user_payload(current.user)
+def me(current: CurrentUser = Depends(get_current_user), creds: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    demo = bool(creds and decode_token(creds.credentials, "access").get("demo"))
+    return user_payload(current.user, demo)

@@ -11,6 +11,7 @@ import { invalidate, useApi } from "@/hooks/useApi";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cx, fmtDate, fmtDateTime, fmtNum } from "@/lib/format";
+import { useI18n, msg, msgMap } from "@/i18n";
 
 type Check_ = { check: string; passed: boolean; value: number | string | null };
 type Importance = { feature: string; label: string; mean_abs_shap: number; mean_shap: number; gain_share: number | null };
@@ -60,16 +61,17 @@ type Overview = {
 };
 
 const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "crit" | "info" | "neutral" | "accent" }> = {
-  training: { label: "Обучается", tone: "info" },
-  evaluated: { label: "Не прошла проверку", tone: "warn" },
-  ready: { label: "Готова", tone: "accent" },
-  deployed: { label: "В работе", tone: "ok" },
-  archived: { label: "В архиве", tone: "neutral" },
-  failed: { label: "Не обучена", tone: "crit" },
+  training: { label: msg("Обучается"), tone: "info" },
+  evaluated: { label: msg("Не прошла проверку"), tone: "warn" },
+  ready: { label: msg("Готова"), tone: "accent" },
+  deployed: { label: msg("В работе"), tone: "ok" },
+  archived: { label: msg("В архиве"), tone: "neutral" },
+  failed: { label: msg("Не обучена"), tone: "crit" },
 };
-const ORIGIN: Record<string, string> = { real: "реальные данные", synthetic_demo: "СИНТЕТИЧЕСКИЕ демо-данные", mixed: "смешанные (демо + реальные)", empty: "нет данных" };
+const ORIGIN: Record<string, string> = msgMap({ real: "реальные данные", synthetic_demo: "СИНТЕТИЧЕСКИЕ демо-данные", mixed: "смешанные (демо + реальные)", empty: "нет данных" });
 
 export default function MLPage() {
+  const { t } = useI18n();
   const { can } = useAuth();
   const { data, error, reload } = useApi<Overview>("/api/ml/overview", { keepPrevious: true });
   const [train, setTrain] = useState(false);
@@ -87,9 +89,9 @@ export default function MLPage() {
   return (
     <div className="anim-fade-up">
       <PageHeader
-        eyebrow="Аналитика"
-        title="ML-платформа"
-        description="Локальные модели на табличных данных фермы: прогноз удоя, ранний сигнал для осмотра и поиск аномалий. Обучение и расчёт — на CPU сервера, без внешних сервисов и LLM. Модель сообщает об отклонении; решение принимает специалист."
+        eyebrow={t("Аналитика")}
+        title={t("ML-платформа")}
+        description={t("Локальные модели на табличных данных фермы: прогноз удоя, ранний сигнал для осмотра и поиск аномалий. Обучение и расчёт — на CPU сервера, без внешних сервисов и LLM. Модель сообщает об отклонении; решение принимает специалист.")}
         actions={
           manage && (
             <>
@@ -101,10 +103,10 @@ export default function MLPage() {
                   reload();
                 }}
               >
-                <RefreshCw size={15} /> Пересчитать
+                <RefreshCw size={15} />{" "}{t("Пересчитать")}
               </button>
               <button className="btn btn-primary" disabled={!!running} onClick={() => setTrain(true)}>
-                <Play size={15} /> Обучить
+                <Play size={15} />{" "}{t("Обучить")}
               </button>
             </>
           )
@@ -129,32 +131,32 @@ export default function MLPage() {
 }
 
 function DataCard({ d, runtime }: { d: Overview["diagnostics"]; runtime: Record<string, string> }) {
+  const { t } = useI18n();
   const c = d.milk.completeness;
   return (
     <section className="card card-pad">
       <div className="flex flex-wrap items-center gap-2">
         <Database size={16} className="text-ink-3" />
-        <h2 className="section-title">Данные для обучения</h2>
-        {d.is_synthetic ? <Pill tone="warn">синтетический демо-набор</Pill> : d.origin.real_import ? <Pill tone="ok">реальные данные фермы</Pill> : null}
+        <h2 className="section-title">{t("Данные для обучения")}</h2>
+        {d.is_synthetic ? <Pill tone="warn">{t("синтетический демо-набор")}</Pill> : d.origin.real_import ? <Pill tone="ok">{t("реальные данные фермы")}</Pill> : null}
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-ink-3">
-          <Cpu size={13} /> CPU · LightGBM {runtime.lightgbm} · scikit-learn {runtime["scikit-learn"]} · внешних API: нет
+          <Cpu size={13} />{" "}{t("CPU · LightGBM {lightgbm} · scikit-learn {v} · внешних API: нет", { lightgbm: runtime.lightgbm, v: runtime["scikit-learn"] })}
         </span>
       </div>
       {d.is_synthetic && (
         <div className="mt-3 rounded-xl bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
-          Сейчас в базе только демонстрационные синтетические данные. Метрики ниже показывают, что конвейер работает, но не характеризуют качество на реальной ферме.
-          После загрузки реальной книги модели нужно переобучить.
+          {t("Сейчас в базе только демонстрационные синтетические данные. Метрики ниже показывают, что конвейер работает, но не характеризуют качество на реальной ферме. После загрузки реальной книги модели нужно переобучить.")}
         </div>
       )}
       <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-4">
-        <Item k="Контрольных доек (валидных)" v={fmtNum(d.milk.valid_rows)} />
-        <Item k="Животных с дойками" v={fmtNum(d.milk.animals)} />
-        <Item k="Период" v={`${fmtDate(d.milk.period.from)} – ${fmtDate(d.milk.period.to)}`} />
-        <Item k="Исключено (недопустимые / не связаны)" v={`${d.milk.invalid_rows} / ${d.milk.unlinked_rows}`} />
-        <Item k="Записей «мастит» (метки)" v={fmtNum(d.labels.mastitis_records)} />
-        <Item k="Полнота: жир / белок" v={`${pct(c.fat)} / ${pct(c.protein)}`} />
-        <Item k="Полнота: СОМК / дни лактации" v={`${pct(c.scc)} / ${pct(c.days_in_milk)}`} />
-        <Item k="Источник" v={Object.entries(d.origin).map(([k, n]) => `${{ synthetic_demo: "демо", real_import: "импорт", manual_entry: "ручной ввод" }[k] || k}: ${fmtNum(n)}`).join(", ") || "—"} />
+        <Item k={t("Контрольных доек (валидных)")} v={fmtNum(d.milk.valid_rows)} />
+        <Item k={t("Животных с дойками")} v={fmtNum(d.milk.animals)} />
+        <Item k={t("Период")} v={`${fmtDate(d.milk.period.from)} – ${fmtDate(d.milk.period.to)}`} />
+        <Item k={t("Исключено (недопустимые / не связаны)")} v={`${d.milk.invalid_rows} / ${d.milk.unlinked_rows}`} />
+        <Item k={t("Записей «мастит» (метки)")} v={fmtNum(d.labels.mastitis_records)} />
+        <Item k={t("Полнота: жир / белок")} v={`${pct(c.fat)} / ${pct(c.protein)}`} />
+        <Item k={t("Полнота: СОМК / дни лактации")} v={`${pct(c.scc)} / ${pct(c.days_in_milk)}`} />
+        <Item k={t("Источник")} v={Object.entries(d.origin).map(([k, n]) => `${{ synthetic_demo: t("демо"), real_import: t("импорт"), manual_entry: t("ручной ввод") }[k] || k}: ${fmtNum(n)}`).join(", ") || "—"} />
       </dl>
     </section>
   );
@@ -171,16 +173,17 @@ function Item({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 function Jobs({ jobs }: { jobs: Job[] }) {
+  const { t } = useI18n();
   return (
     <section className="card mt-4 overflow-hidden">
-      <div className="px-5 pt-4 pb-2 text-[13px] font-semibold">Фоновые задачи ML</div>
+      <div className="px-5 pt-4 pb-2 text-[13px] font-semibold">{t("Фоновые задачи ML")}</div>
       <ul className="divide-y divide-line-soft text-[13px]">
         {jobs.slice(0, 4).map((j) => (
           <li key={j.id} className="flex items-center gap-3 px-5 py-2.5">
             <Pill tone={j.status === "done" ? "ok" : j.status === "failed" ? "crit" : "info"} dot>
-              {{ queued: "в очереди", running: "выполняется", done: "готово", failed: "ошибка", cancelled: "отменено" }[j.status] || j.status}
+              {{ queued: t("в очереди"), running: t("выполняется"), done: t("готово"), failed: t("ошибка"), cancelled: t("отменено") }[j.status] || j.status}
             </Pill>
-            <span className="font-medium">{j.kind === "ml.train" ? "Обучение" : "Расчёт прогнозов"}</span>
+            <span className="font-medium">{j.kind === "ml.train" ? t("Обучение") : t("Расчёт прогнозов")}</span>
             <span className="truncate text-ink-3">{j.error || j.stage}</span>
             {j.status === "running" && (
               <div className="track ml-auto h-1.5 w-28">
@@ -196,6 +199,7 @@ function Jobs({ jobs }: { jobs: Job[] }) {
 }
 
 function ModelCard({ entry, manage, findings, onChange }: { entry: Overview["models"][string]; manage: boolean; findings: Record<string, number>; onChange: () => void }) {
+  const { t } = useI18n();
   const focus = entry.deployed || entry.latest;
   const detail = useApi<MLModelT>(focus ? `/api/ml/models/${focus.id}` : null).data;
   const [act, setAct] = useState<{ m: MLModelT; kind: "deploy" | "archive" } | null>(null);
@@ -207,31 +211,30 @@ function ModelCard({ entry, manage, findings, onChange }: { entry: Overview["mod
         <h2 className="text-[15px] font-semibold">{entry.title}</h2>
         {focus && (
           <Pill tone={STATUS[focus.status]?.tone}>
-            v{focus.version} · {STATUS[focus.status]?.label}
+            v{focus.version} · {t(STATUS[focus.status]?.label ?? focus.status)}
           </Pill>
         )}
         {focus?.data_origin && focus.data_origin !== "real" && <Pill tone="warn">{ORIGIN[focus.data_origin]}</Pill>}
         {findingCode && findings[findingCode] ? (
           <Link href="/quality?category=ml" className="ml-auto text-[13px] font-medium text-accent hover:underline">
-            {findings[findingCode]} находок ждут проверки →
+            {t("{v} находок ждут проверки →", { v: findings[findingCode] })}
           </Link>
         ) : null}
       </div>
       {!focus ? (
-        <Empty title="Модель ещё не обучалась" text="Нажмите «Обучить». Если данных недостаточно, модель получит статус «Не обучена» с объяснением — прогнозы при этом не показываются." />
+        <Empty title={t("Модель ещё не обучалась")} text={t("Нажмите «Обучить». Если данных недостаточно, модель получит статус «Не обучена» с объяснением — прогнозы при этом не показываются.")} />
       ) : focus.status === "failed" ? (
         <div className="px-5 py-4 text-[13.5px]">
           <div className="flex items-start gap-2 text-crit">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" /> {focus.error}
           </div>
-          <div className="mt-2 text-[12.5px] text-ink-3">Результаты этой модели не выдаются. Требования к данным: см. описание модели.</div>
+          <div className="mt-2 text-[12.5px] text-ink-3">{t("Результаты этой модели не выдаются. Требования к данным: см. описание модели.")}</div>
         </div>
       ) : (
         <div className="grid gap-5 px-5 py-4 lg:grid-cols-[1.15fr_1fr]">
           <div className="space-y-4">
             <div className="text-[12.5px] text-ink-2">
-              {focus.algorithm} · обучена {fmtDateTime(focus.trained_at)} · {fmtNum(focus.dataset?.rows)} строк, {fmtNum(focus.dataset?.animals)} животных ·{" "}
-              период {fmtDate(focus.dataset?.period?.start)} – {fmtDate(focus.dataset?.period?.end)}, тест после {fmtDate(focus.dataset?.period?.valid_end)}
+              {t("{algorithm} · обучена {trained_at} · {rows} строк, {animals} животных ·{v}период {start} – {end}, тест после {valid_end}", { algorithm: focus.algorithm, trained_at: fmtDateTime(focus.trained_at), rows: fmtNum(focus.dataset?.rows), animals: fmtNum(focus.dataset?.animals), v: " ", start: fmtDate(focus.dataset?.period?.start), end: fmtDate(focus.dataset?.period?.end), valid_end: fmtDate(focus.dataset?.period?.valid_end) })}
             </div>
             <Metrics m={focus} />
             <Gate gate={focus.gate} />
@@ -240,7 +243,7 @@ function ModelCard({ entry, manage, findings, onChange }: { entry: Overview["mod
             <ImportanceChart items={detail?.global_explanation?.importance?.slice(0, 8)} method={detail?.global_explanation?.explanation_method} />
             {focus.limitations && (
               <div>
-                <div className="eyebrow mb-1.5">Ограничения</div>
+                <div className="eyebrow mb-1.5">{t("Ограничения")}</div>
                 <ul className="list-disc space-y-1 pl-4 text-[12.5px] text-ink-2">
                   {focus.limitations.map((l, i) => (
                     <li key={i}>{l}</li>
@@ -253,17 +256,17 @@ function ModelCard({ entry, manage, findings, onChange }: { entry: Overview["mod
       )}
       {entry.versions.length > 0 && (
         <details className="border-t border-line-soft px-5 py-3 text-[13px]">
-          <summary className="cursor-pointer font-medium text-ink-2">Версии ({entry.versions.length}) · развёртывание и откат</summary>
+          <summary className="cursor-pointer font-medium text-ink-2">{t("Версии ({length}) · развёртывание и откат", { length: entry.versions.length })}</summary>
           <div className="mt-2 overflow-x-auto">
             <table className="table dense">
               <thead>
                 <tr>
-                  <th>Версия</th>
-                  <th>Статус</th>
-                  <th>Проверка</th>
-                  <th>Данные</th>
-                  <th>Результатов</th>
-                  <th>Отзывы</th>
+                  <th>{t("Версия")}</th>
+                  <th>{t("Статус")}</th>
+                  <th>{t("Проверка")}</th>
+                  <th>{t("Данные")}</th>
+                  <th>{t("Результатов")}</th>
+                  <th>{t("Отзывы")}</th>
                   <th />
                 </tr>
               </thead>
@@ -272,32 +275,32 @@ function ModelCard({ entry, manage, findings, onChange }: { entry: Overview["mod
                   <tr key={v.id}>
                     <td className="tnum">v{v.version}</td>
                     <td>
-                      <Pill tone={STATUS[v.status]?.tone}>{STATUS[v.status]?.label}</Pill>
+                      <Pill tone={STATUS[v.status]?.tone}>{t(STATUS[v.status]?.label ?? v.status)}</Pill>
                     </td>
                     <td>{v.gate ? v.gate.passed ? <Check size={15} className="text-ok" /> : <X size={15} className="text-crit" /> : "—"}</td>
                     <td className="text-ink-2">{ORIGIN[v.data_origin || ""] || "—"}</td>
                     <td className="tnum">
                       {fmtNum(v.predictions)}
-                      {v.flagged ? <span className="text-ink-3"> · {v.flagged} сигн.</span> : null}
+                      {v.flagged ? <span className="text-ink-3">{" "}{t("· {flagged} сигн.", { flagged: v.flagged })}</span> : null}
                     </td>
                     <td className="tnum text-ink-2">
-                      {v.feedback?.total ? `${v.feedback.total}${v.feedback.precision_reviewed != null ? ` · подтв. ${Math.round(Number(v.feedback.precision_reviewed) * 100)}%` : ""}` : "—"}
+                      {v.feedback?.total ? `${v.feedback.total}${v.feedback.precision_reviewed != null ? t(" · подтв. {v}%", { v: Math.round(Number(v.feedback.precision_reviewed) * 100) }) : ""}` : "—"}
                     </td>
                     <td className="text-right">
                       {manage && (v.status === "ready" || (v.status === "archived" && v.gate?.passed)) && (
                         <button className="btn btn-secondary btn-sm" onClick={() => setAct({ m: v, kind: "deploy" })}>
                           {v.status === "archived" ? (
                             <>
-                              <RotateCcw size={13} /> Откатить
+                              <RotateCcw size={13} />{" "}{t("Откатить")}
                             </>
                           ) : (
-                            "Развернуть"
+                            t("Развернуть")
                           )}
                         </button>
                       )}
                       {manage && v.status === "deployed" && (
                         <button className="btn btn-ghost btn-sm" onClick={() => setAct({ m: v, kind: "archive" })}>
-                          Снять
+                          {t("Снять")}
                         </button>
                       )}
                     </td>
@@ -325,81 +328,85 @@ function Metric({ label, value, base, hint, good }: { label: string; value: Reac
 }
 
 function Metrics({ m }: { m: MLModelT }) {
+  const { t } = useI18n();
   const x = m.metrics || {};
   if (m.name === "yield_forecast")
     return (
       <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        <Metric label="MAE на тесте, кг" value={fmtNum(x.test?.mae, 2)} base={`наивный: ${fmtNum(x.baseline_naive_last?.mae, 2)}`} good={x.test?.mae < x.baseline_naive_last?.mae} />
-        <Metric label="RMSE, кг" value={fmtNum(x.test?.rmse, 2)} base={`с поправкой на лактацию: ${fmtNum(x.baseline_curve_adjusted?.mae, 2)} MAE`} />
+        <Metric label={t("MAE на тесте, кг")} value={fmtNum(x.test?.mae, 2)} base={t("наивный: {mae}", { mae: fmtNum(x.baseline_naive_last?.mae, 2) })} good={x.test?.mae < x.baseline_naive_last?.mae} />
+        <Metric label={t("RMSE, кг")} value={fmtNum(x.test?.rmse, 2)} base={t("с поправкой на лактацию: {mae} MAE", { mae: fmtNum(x.baseline_curve_adjusted?.mae, 2) })} />
         <Metric label="R²" value={fmtNum(x.test?.r2, 3)} base={`n = ${fmtNum(x.test?.n)}`} />
         <Metric
-          label="Покрытие P10–P90"
+          label={t("Покрытие P10–P90")}
           value={x.interval ? `${Math.round(x.interval.coverage_test * 100)}%` : "—"}
-          base={x.interval?.reliable ? "диапазон показывается" : "диапазон скрыт"}
+          base={x.interval?.reliable ? t("диапазон показывается") : t("диапазон скрыт")}
           good={x.interval?.reliable}
-          hint="цель ≈ 80%"
+          hint={t("цель ≈ 80%")}
         />
         {x.interval?.pinball_loss && (
           <Metric
             label="Pinball loss P10/P90"
             value={fmtNum(x.interval.pinball_loss.model, 3)}
-            base={`базовый интервал: ${fmtNum(x.interval.pinball_loss.baseline_naive_residual_quantiles, 3)} · покрытие ${Math.round((x.interval.baseline_coverage_test || 0) * 100)}%`}
+            base={t("базовый интервал: {baseline_naive_residual_quantiles} · покрытие {v}%", { baseline_naive_residual_quantiles: fmtNum(x.interval.pinball_loss.baseline_naive_residual_quantiles, 3), v: Math.round((x.interval.baseline_coverage_test || 0) * 100) })}
             good={x.interval.pinball_loss.model <= x.interval.pinball_loss.baseline_naive_residual_quantiles}
           />
         )}
         {x.interval?.quantile_crossing_share != null && (
-          <Metric label="Пересечение квантилей" value={`${fmtNum(x.interval.quantile_crossing_share * 100, 1)}%`} base="P10 > прогноза или прогноз > P90 до упорядочивания" />
+          <Metric label={t("Пересечение квантилей")} value={`${fmtNum(x.interval.quantile_crossing_share * 100, 1)}%`} base={t("P10 > прогноза или прогноз > P90 до упорядочивания")} />
         )}
         {x.segments?.horizon?.length > 0 && (
           <div className="col-span-2 rounded-xl border border-line px-3 py-2 text-[12px] text-ink-2">
-            <div className="mb-1 font-medium text-ink">Ошибка по горизонту прогноза (MAE, кг)</div>
+            <div className="mb-1 font-medium text-ink">{t("Ошибка по горизонту прогноза (MAE, кг)")}</div>
             {(x.segments.horizon as { segment: string; n: number; mae: number; baseline_mae: number; coverage: number }[]).map((h) => (
               <div key={h.segment} className="tnum">
-                {h.segment}: {fmtNum(h.mae, 2)} (наивный {fmtNum(h.baseline_mae, 2)}) · покрытие {Math.round(h.coverage * 100)}% · n={h.n}
+                {t("{segment}: {mae} (наивный {baseline_mae}) · покрытие {v}% · n={n}", { segment: h.segment, mae: fmtNum(h.mae, 2), baseline_mae: fmtNum(h.baseline_mae, 2), v: Math.round(h.coverage * 100), n: h.n })}
               </div>
             ))}
           </div>
         )}
-        {x.point_forecast && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-2">Точечный прогноз: {x.point_forecast}.</div>}
+        {x.point_forecast && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-2">{t("Точечный прогноз: {point_forecast}.", { point_forecast: x.point_forecast })}</div>}
       </div>
     );
   if (m.name === "udder_risk")
     return (
       <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        <Metric label="ROC-AUC на тесте" value={fmtNum(x.test?.roc_auc, 3)} base={`только СОМК: ${fmtNum(x.baseline_scc_only?.roc_auc, 3)}`} />
-        <Metric label="Против «стадии лактации»" value={fmtNum(x.baseline_stage_only?.roc_auc, 3)} base="AUC базовой модели" />
-        <Metric label="PR-AUC" value={fmtNum(x.test?.pr_auc, 3)} base={`доля случаев ${fmtNum((x.test?.prevalence || 0) * 100, 1)}%`} />
-        <Metric label="Точность в топ-5%" value={x.test ? `${Math.round(x.test.precision_at_threshold * 100)}%` : "—"} base={`лифт ×${fmtNum(x.test?.lift_at_threshold, 1)}`} />
+        <Metric label={t("ROC-AUC на тесте")} value={fmtNum(x.test?.roc_auc, 3)} base={t("только СОМК: {roc_auc}", { roc_auc: fmtNum(x.baseline_scc_only?.roc_auc, 3) })} />
+        <Metric label={t("Против «стадии лактации»")} value={fmtNum(x.baseline_stage_only?.roc_auc, 3)} base={t("AUC базовой модели")} />
+        <Metric label="PR-AUC" value={fmtNum(x.test?.pr_auc, 3)} base={t("доля случаев {v}%", { v: fmtNum((x.test?.prevalence || 0) * 100, 1) })} />
+        <Metric label={t("Точность в топ-5%")} value={x.test ? `${Math.round(x.test.precision_at_threshold * 100)}%` : "—"} base={t("лифт ×{lift_at_threshold}", { lift_at_threshold: fmtNum(x.test?.lift_at_threshold, 1) })} />
         {x.baseline_vet_history && (
           <Metric
-            label="Против «истории ветзаписей»"
+            label={t("Против «истории ветзаписей»")}
             value={fmtNum(x.baseline_vet_history.roc_auc, 3)}
-            base="AUC без показателей молока"
+            base={t("AUC без показателей молока")}
             good={x.test?.roc_auc - x.baseline_vet_history.roc_auc >= 0.02}
           />
         )}
-        {x.label_source && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-3">Метки: {x.label_source}.</div>}
+        {x.label_source && <div className="col-span-2 self-center text-[11.5px] text-ink-3 xl:col-span-3">{t("Метки: {label_source}.", { label_source: x.label_source })}</div>}
       </div>
     );
   const inj = x.synthetic_injection;
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Metric label="Срабатываний на отложенных строках" value={x.holdout_flag_rate != null ? `${fmtNum(x.holdout_flag_rate * 100, 2)}%` : "—"} base="ожидается ≈ 1% (порог 99-й перцентиль)" />
-        <Metric label="Точность объяснения (R²)" value={fmtNum(x.surrogate_fidelity_r2, 3)} base="суррогат TreeSHAP vs оценка IF" />
-        <Metric label="Найдено синтетических" value={inj ? `${Math.round(inj.mean_recall * 100)}%` : "—"} base="SYNTHETIC-проверка" />
+        <Metric label={t("Срабатываний на отложенных строках")} value={x.holdout_flag_rate != null ? `${fmtNum(x.holdout_flag_rate * 100, 2)}%` : "—"} base={t("ожидается ≈ 1% (порог 99-й перцентиль)")} />
+        <Metric label={t("Точность объяснения (R²)")} value={fmtNum(x.surrogate_fidelity_r2, 3)} base={t("суррогат TreeSHAP vs оценка IF")} />
+        <Metric label={t("Найдено синтетических")} value={inj ? `${Math.round(inj.mean_recall * 100)}%` : "—"} base={t("SYNTHETIC-проверка")} />
         {x.surrogate_agreement && (
           <Metric
-            label="Суррогат на отмеченных строках"
+            label={t("Суррогат на отмеченных строках")}
             value={x.surrogate_agreement.surrogate_recall_on_flagged != null ? `${Math.round(x.surrogate_agreement.surrogate_recall_on_flagged * 100)}%` : "—"}
-            base={`совпадение с детектором · n=${x.surrogate_agreement.flagged_by_detector}${x.explanation_reliable === false ? " · объяснения приблизительные" : ""}`}
+            base={
+              t("совпадение с детектором · n={n}", { n: x.surrogate_agreement.flagged_by_detector }) +
+              (x.explanation_reliable === false ? ` · ${t("объяснения приблизительные")}` : "")
+            }
             good={x.explanation_reliable}
           />
         )}
       </div>
       {inj && (
         <div className="rounded-xl border border-dashed border-warn/40 px-3 py-2 text-[12px] text-ink-2">
-          <span className="font-semibold text-warn">SYNTHETIC:</span> {Object.entries(inj.recall_by_type as Record<string, number>).map(([k, v]) => `${{ yield_drop: "падение удоя", yield_spike: "скачок удоя", scc_spike: "скачок СОМК", fat_protein_swap: "перепутаны жир/белок" }[k] || k} ${Math.round(v * 100)}%`).join(" · ")}. Это искусственно внесённые отклонения, а не реальные случаи.
+          <span className="font-semibold text-warn">SYNTHETIC:</span> {Object.entries(inj.recall_by_type as Record<string, number>).map(([k, v]) => `${{ yield_drop: t("падение удоя"), yield_spike: t("скачок удоя"), scc_spike: t("скачок СОМК"), fat_protein_swap: t("перепутаны жир/белок") }[k] || k} ${Math.round(v * 100)}%`).join(" · ")}{t(". Это искусственно внесённые отклонения, а не реальные случаи.")}
         </div>
       )}
     </div>
@@ -407,10 +414,11 @@ function Metrics({ m }: { m: MLModelT }) {
 }
 
 function Gate({ gate }: { gate: MLModelT["gate"] }) {
+  const { t } = useI18n();
   if (!gate) return null;
   return (
     <div>
-      <div className="eyebrow mb-1.5">Проверка перед развёртыванием {gate.passed ? "— пройдена" : "— не пройдена"}</div>
+      <div className="eyebrow mb-1.5">{t("Проверка перед развёртыванием")}{" "}{gate.passed ? t("— пройдена") : t("— не пройдена")}</div>
       <ul className="space-y-1 text-[12.5px]">
         {gate.checks.map((c, i) => (
           <li key={i} className="flex items-start gap-2">
@@ -425,7 +433,9 @@ function Gate({ gate }: { gate: MLModelT["gate"] }) {
   );
 }
 
-function ImportanceChart({ items, method, title = "Что влияет на модель (среднее |SHAP|)" }: { items?: Importance[]; method?: string; title?: string }) {
+function ImportanceChart({ items, method, title }: { items?: Importance[]; method?: string; title?: string }) {
+  const { t } = useI18n();
+  title ??= t("Что влияет на модель (среднее |SHAP|)");
   if (!items) return <Skeleton className="h-40" />;
   const max = Math.max(...items.map((i) => i.mean_abs_shap), 1e-9);
   return (
@@ -443,26 +453,27 @@ function ImportanceChart({ items, method, title = "Что влияет на мо
           </li>
         ))}
       </ul>
-      <div className="mt-2 text-[11px] text-ink-3">{method || "TreeSHAP (LightGBM)"}. Показывает влияние на оценку модели, а не причинно-следственную связь.</div>
+      <div className="mt-2 text-[11px] text-ink-3">{method || "TreeSHAP (LightGBM)"}{t(". Показывает влияние на оценку модели, а не причинно-следственную связь.")}</div>
     </div>
   );
 }
 
 function TrainDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const { t } = useI18n();
   const toast = useToast();
   const [models, setModels] = useState<string[]>(["yield_forecast", "udder_risk", "milk_anomaly"]);
   const [deploy, setDeploy] = useState(false);
   const [busy, setBusy] = useState(false);
-  const all = { yield_forecast: "Прогноз удоя", udder_risk: "Индекс риска для осмотра", milk_anomaly: "Аномалии контрольных доек" };
+  const all = { yield_forecast: t("Прогноз удоя"), udder_risk: t("Индекс риска для осмотра"), milk_anomaly: t("Аномалии контрольных доек") };
   const submit = async () => {
     setBusy(true);
     try {
       await api("/api/ml/train", { body: { models, deploy_if_passed: deploy } });
-      toast({ kind: "success", title: "Обучение запущено", text: "Выполняется в фоне на сервере. Страница обновится сама." });
+      toast({ kind: "success", title: t("Обучение запущено"), text: t("Выполняется в фоне на сервере. Страница обновится сама.") });
       onClose();
       onDone();
     } catch (e) {
-      toast({ kind: "error", title: "Не запущено", text: (e as ApiError).message });
+      toast({ kind: "error", title: t("Не запущено"), text: (e as ApiError).message });
     } finally {
       setBusy(false);
     }
@@ -471,15 +482,15 @@ function TrainDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
     <Dialog
       open={open}
       onClose={onClose}
-      title="Обучение моделей"
-      description="Временное разделение train/valid/test, сравнение с базовыми методами, проверка качества. Модель, не прошедшая проверку, не может быть развёрнута."
+      title={t("Обучение моделей")}
+      description={t("Временное разделение train/valid/test, сравнение с базовыми методами, проверка качества. Модель, не прошедшая проверку, не может быть развёрнута.")}
       footer={
         <>
           <button className="btn btn-secondary" onClick={onClose}>
-            Отмена
+            {t("Отмена")}
           </button>
           <button className="btn btn-primary" disabled={busy || !models.length} onClick={submit}>
-            Запустить
+            {t("Запустить")}
           </button>
         </>
       }
@@ -491,8 +502,7 @@ function TrainDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
           </label>
         ))}
         <label className="mt-3 flex items-start gap-2 border-t border-line pt-3 text-[13px] text-ink-2">
-          <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={deploy} onChange={(e) => setDeploy(e.target.checked)} /> Сразу развернуть модели, прошедшие проверку, и пересчитать
-          прогнозы
+          <input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={deploy} onChange={(e) => setDeploy(e.target.checked)} />{" "}{t("Сразу развернуть модели, прошедшие проверку, и пересчитать прогнозы")}
         </label>
       </div>
     </Dialog>
@@ -500,6 +510,7 @@ function TrainDialog({ open, onClose, onDone }: { open: boolean; onClose: () => 
 }
 
 function ActionDialog({ act, onClose, onDone }: { act: { m: MLModelT; kind: "deploy" | "archive" } | null; onClose: () => void; onDone: () => void }) {
+  const { t } = useI18n();
   const toast = useToast();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -508,12 +519,12 @@ function ActionDialog({ act, onClose, onDone }: { act: { m: MLModelT; kind: "dep
     setBusy(true);
     try {
       await api(`/api/ml/models/${act.m.id}/${act.kind}`, { body: { note } });
-      toast({ kind: "success", title: act.kind === "deploy" ? `v${act.m.version} развёрнута` : "Модель снята" });
+      toast({ kind: "success", title: act.kind === "deploy" ? t("v{version} развёрнута", { version: act.m.version }) : t("Модель снята") });
       invalidate("/api/ml");
       onClose();
       onDone();
     } catch (e) {
-      toast({ kind: "error", title: "Не выполнено", text: (e as ApiError).message });
+      toast({ kind: "error", title: t("Не выполнено"), text: (e as ApiError).message });
     } finally {
       setBusy(false);
     }
@@ -522,20 +533,20 @@ function ActionDialog({ act, onClose, onDone }: { act: { m: MLModelT; kind: "dep
     <Dialog
       open
       onClose={onClose}
-      title={act.kind === "deploy" ? `Развернуть ${act.m.title} v${act.m.version}` : `Снять ${act.m.title} v${act.m.version}`}
-      description={act.kind === "deploy" ? "Текущая версия уйдёт в архив; к ней можно будет откатиться." : "Прогнозы модели перестанут обновляться."}
+      title={act.kind === "deploy" ? t("Развернуть {title} v{version}", { title: act.m.title, version: act.m.version }) : t("Снять {title} v{version}", { title: act.m.title, version: act.m.version })}
+      description={act.kind === "deploy" ? t("Текущая версия уйдёт в архив; к ней можно будет откатиться.") : t("Прогнозы модели перестанут обновляться.")}
       footer={
         <>
           <button className="btn btn-secondary" onClick={onClose}>
-            Отмена
+            {t("Отмена")}
           </button>
           <button className="btn btn-primary" disabled={busy || note.trim().length < 3} onClick={submit}>
-            Подтвердить
+            {t("Подтвердить")}
           </button>
         </>
       }
     >
-      <Field label="Основание решения *" hint="Запишется в журнал аудита">
+      <Field label={t("Основание решения *")} hint={t("Запишется в журнал аудита")}>
         <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
     </Dialog>

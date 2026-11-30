@@ -38,7 +38,7 @@ _tokens: dict[str, dict] = {}
 
 def H(client, user: str) -> dict:
     if user not in _tokens:
-        r = client.post("/api/auth/login", json={"username": user, "password": "BoviID2026!"})
+        r = client.post("/api/auth/login", json={"username": user, "password": "LactoCore2026!"})
         _tokens[user] = {"Authorization": f"Bearer {r.json()['access_token']}"}
     return _tokens[user]
 
@@ -308,7 +308,7 @@ def test_provider_receives_only_permitted_data_and_cannot_invent_numbers(client,
     monkeypatch.setattr(OpenAICompatibleProvider, "chat", fake)
     a = ask(client, "manager", "Какой средний удой за последние 90 дней?")
     assert a["status"] == "ok" and "31,5 кг" in a["text"] and "99,9" not in a["text"]          # invented numbers rejected
-    assert sent and "manager" not in " ".join(sent) and "BoviID" not in " ".join(sent)
+    assert sent and "manager" not in " ".join(sent) and "LactoCore2026" not in " ".join(sent)
     reply["text"] = "За последние 90 дней данных средний удой — 31,5 кг."
     b = ask(client, "manager", "Какой средний удой за последние 90 дней?")
     assert b["text"].startswith("За последние 90") and b["mode"]["used"] == "hybrid"

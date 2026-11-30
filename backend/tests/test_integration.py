@@ -138,7 +138,7 @@ def client(imported):
 
 
 def _token(client, user):
-    r = client.post("/api/auth/login", json={"username": user, "password": "BoviID2026!"})
+    r = client.post("/api/auth/login", json={"username": user, "password": "LactoCore2026!"})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 

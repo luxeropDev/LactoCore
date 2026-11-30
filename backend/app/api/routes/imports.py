@@ -26,7 +26,7 @@ from app.services.audit import audit
 from app.services.dataset import dataset_state, purge_demo
 
 router = APIRouter(prefix="/api/imports", tags=["import"])
-log = logging.getLogger("boviid.import")
+log = logging.getLogger("lactocore.import")
 # Cross-process mutual exclusion for imports / dry runs / demo purge: a PostgreSQL transaction-level advisory
 # lock taken inside the import transaction (released automatically on commit/rollback, also on a crash).
 IMPORT_LOCK_KEY = 0x1AC7_0C0E

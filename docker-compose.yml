@@ -1,16 +1,19 @@
 # LactoCore — запуск одной командой:  docker compose up --build
 # Интерфейс: http://localhost:3000 · Swagger: http://localhost:8000/api/docs (только с этого компьютера)
+# Настройки — в файле .env (см. .env.example). Подробно: README.md → «Быстрый старт (Docker)».
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: boviid
-      POSTGRES_USER: boviid
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-boviid}
+      # The role and database are created only when the pgdata volume is empty. Installations created before v3 used
+      # "boviid": keep POSTGRES_USER=boviid and POSTGRES_DB=boviid in .env for such a volume (README → Troubleshooting).
+      POSTGRES_DB: ${POSTGRES_DB:-lactocore}
+      POSTGRES_USER: ${POSTGRES_USER:-lactocore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lactocore}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U boviid -d boviid"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -19,7 +22,7 @@ services:
   backend:
     build: ./backend
     environment: &backend-env
-      DATABASE_URL: postgresql+psycopg://boviid:${POSTGRES_PASSWORD:-boviid}@db:5432/boviid
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-lactocore}:${POSTGRES_PASSWORD:-lactocore}@db:5432/${POSTGRES_DB:-lactocore}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       JWT_SECRET: ${JWT_SECRET:-please-change-this-secret-in-env-file-0123456789}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
@@ -31,6 +34,8 @@ services:
       SEED_DEMO: ${SEED_DEMO:-true}
       # Демо-учётные записи с опубликованным паролем (по умолчанию выключены при ENVIRONMENT=production)
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-}
+      # Вход по выбору роли без пароля (для показа жюри). По умолчанию выключен; в production сервер не запустится с true.
+      DEMO_MODE: ${DEMO_MODE:-false}
       SEED_REPLACE_DEMO: ${SEED_REPLACE_DEMO:-false}
       # Реальная книга: положите файл в ./data и укажите /app/data/input/<имя>.xlsx
       SEED_IMPORT_PATH: ${SEED_IMPORT_PATH:-}

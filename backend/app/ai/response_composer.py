@@ -15,6 +15,7 @@ import hashlib
 from dataclasses import dataclass, field
 
 from app.ai.text import fmt_auto, fmt_num, fmt_pct, fmt_signed, plural
+from app.core.i18n import tr
 
 BASIS_LABEL = {"fact": "факт учёта", "calc": "расчёт по данным", "rule": "правило (не ML)", "ml": "результат ML-модели", "none": "—"}
 
@@ -155,7 +156,7 @@ def table(title: str, columns: list[dict], rows: list[dict], total: int | None =
 
 def _md_table(t: dict, max_rows: int) -> str:
     cols = t["columns"][:7]
-    head = "| " + " | ".join(c["label"] for c in cols) + " |"
+    head = "| " + " | ".join(tr(c["label"]) for c in cols) + " |"
     sep = "|" + "|".join("---" for _ in cols) + "|"
     lines = [head, sep]
     for r in t["rows"][:max_rows]:
@@ -171,16 +172,18 @@ def _md_table(t: dict, max_rows: int) -> str:
             cells.append(str(v if v not in (None, "") else "—").replace("|", "/"))
         lines.append("| " + " | ".join(cells) + " |")
     if len(t["rows"]) > max_rows:
-        lines.append(f"\n_…ещё {len(t['rows']) - max_rows} строк — в таблице ниже._")
+        lines.append("\n" + tr(f"_…ещё {len(t['rows']) - max_rows} строк — в таблице ниже._"))
     return "\n".join(lines)
 
 
 def render(reply: Reply, length: str = "normal") -> tuple[str, list[dict]]:
     """Return (markdown text, blocks)."""
+    # Sentences are composed in Russian (the source language) and translated one by one for the Kazakh UI;
+    # numbers and calculations are produced before this point and are never affected by the language.
     parts: list[str] = []
     if reply.headline:
-        parts.append(reply.headline)
-    findings = reply.findings if length != "short" else reply.findings[:4 if len(reply.findings) > 3 else 1]
+        parts.append(tr(reply.headline))
+    findings = [tr(f) for f in (reply.findings if length != "short" else reply.findings[:4 if len(reply.findings) > 3 else 1])]
     if findings:
         if len(findings) == 1:
             parts.append(findings[0])
@@ -189,14 +192,14 @@ def render(reply: Reply, length: str = "normal") -> tuple[str, list[dict]]:
     if reply.tables and length != "short":
         t = reply.tables[0]
         if t["rows"]:
-            parts.append(f"**{t['title']}**\n" + _md_table(t, 10 if length == "normal" else 25))
+            parts.append(f"**{tr(t['title'])}**\n" + _md_table(t, 10 if length == "normal" else 25))
     # recommendations are delivered as a typed block (with evidence and a follow-up question), not duplicated in the text
-    caveats = [c for c in dict.fromkeys(reply.caveats) if c and c.strip()]
+    caveats = [tr(c) for c in dict.fromkeys(reply.caveats) if c and c.strip()]
     caveats = caveats if length != "short" else caveats[:1]
     if caveats:
         parts.append("\n".join(f"> {c}" for c in caveats))
     if length == "long" and reply.methodology:
-        parts.append(f"_Методика: {reply.methodology}_")
+        parts.append(f"_{tr('Методика')}: {tr(reply.methodology)}_")
     text = "\n\n".join(p for p in parts if p).strip()
 
     blocks: list[dict] = []

@@ -1,6 +1,7 @@
 import { AlertTriangle, Inbox, Lock } from "lucide-react";
 import Link from "next/link";
 import { cx } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cx("skeleton", className)} />;
@@ -18,17 +19,18 @@ export function Empty({ title, text, action, icon }: { title: string; text?: Rea
 }
 
 export function ErrorState({ error, retry }: { error: { status?: number; message: string }; retry?: () => void }) {
+  const { t } = useI18n();
   if (error.status === 403)
-    return <Empty icon={<Lock size={20} />} title="Нет доступа" text="Этот раздел недоступен для вашей роли. Права проверяются на сервере." />;
+    return <Empty icon={<Lock size={20} />} title={t("Нет доступа")} text={t("Этот раздел недоступен для вашей роли. Права проверяются на сервере.")} />;
   return (
     <Empty
       icon={<AlertTriangle size={20} />}
-      title="Не удалось загрузить данные"
+      title={t("Не удалось загрузить данные")}
       text={error.message}
       action={
         retry && (
           <button className="btn btn-secondary btn-sm" onClick={retry}>
-            Повторить
+            {t("Повторить")}
           </button>
         )
       }
@@ -111,23 +113,24 @@ export function Seg<T extends string>({
 }
 
 export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
+  const { t, locale } = useI18n();
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const from = total ? (page - 1) * pageSize + 1 : 0;
   const to = Math.min(total, page * pageSize);
   return (
     <div className="flex items-center justify-between gap-3 border-t border-line-soft px-4 py-2.5 text-[12.5px] text-ink-2">
       <span className="tnum">
-        {from.toLocaleString("ru-RU")}–{to.toLocaleString("ru-RU")} из {total.toLocaleString("ru-RU")}
+        {t("{from}–{to} из {total}", { from: from.toLocaleString(locale), to: to.toLocaleString(locale), total: total.toLocaleString(locale) })}
       </span>
       <div className="flex items-center gap-1">
         <button className="btn btn-ghost btn-sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          Назад
+          {t("Назад")}
         </button>
         <span className="tnum px-2">
           {page} / {pages}
         </span>
         <button className="btn btn-ghost btn-sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          Вперёд
+          {t("Вперёд")}
         </button>
       </div>
     </div>

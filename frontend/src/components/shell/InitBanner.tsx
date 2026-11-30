@@ -2,6 +2,7 @@
 
 import { Info, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useI18n, msgMap } from "@/i18n";
 
 type Job = { status: string; progress: number; stage: string | null; error: string | null } | null;
 type Ready = {
@@ -11,14 +12,15 @@ type Ready = {
   ml?: { state: string; last_training: Job };
 };
 
-const PROBLEMS: Record<string, string> = {
+const PROBLEMS: Record<string, string> = msgMap({
   migrations_pending: "миграции базы данных не применены",
   initial_import_failed: "первичный импорт завершился ошибкой (см. журнал worker)",
   no_worker_for_queued_jobs: "фоновый worker не запущен — задачи ждут в очереди",
-};
+});
 
 /** Slim status line while the first import / ML training run in the background worker. Polls only while not ready. */
 export function InitBanner() {
+  const { t } = useI18n();
   const [r, setR] = useState<Ready | null>(null);
   useEffect(() => {
     let stop = false;
@@ -51,11 +53,11 @@ export function InitBanner() {
   const training = r.ml?.state === "training" ? r.ml.last_training : null;
   let text: string;
   if (r.status === "degraded" || r.status === "unavailable") {
-    text = `Требуется внимание администратора: ${(r.problems || []).map((p) => PROBLEMS[p] || p).join("; ") || "сервер недоступен"}.`;
+    text = t("Требуется внимание администратора: {problems}.", { problems: (r.problems || []).map((p) => PROBLEMS[p] || p).join("; ") || t("сервер недоступен") });
   } else if (importing) {
-    text = `Идёт первичная загрузка данных${imp.progress ? ` — ${imp.progress}%` : ""}${imp.stage ? ` · ${imp.stage}` : ""}. Разделы заполнятся автоматически.`;
+    text = t("Идёт первичная загрузка данных{v}{v2}. Разделы заполнятся автоматически.", { v: imp.progress ? ` — ${imp.progress}%` : "", v2: imp.stage ? ` · ${imp.stage}` : "" });
   } else if (training) {
-    text = `ML-модели обучаются в фоне${training.progress ? ` — ${training.progress}%` : ""}. До завершения прогнозы не показываются; остальные разделы работают.`;
+    text = t("ML-модели обучаются в фоне{v}. До завершения прогнозы не показываются; остальные разделы работают.", { v: training.progress ? ` — ${training.progress}%` : "" });
   } else return null;
   const warn = r.status !== "initializing";
   return (

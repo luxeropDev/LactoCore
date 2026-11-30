@@ -18,6 +18,7 @@ from app.ai.providers import registry as providers
 from app.ai.providers.security import EndpointError, SecretsUnavailable, encrypt, hint, validate_endpoint
 from app.ai.safety import LIMITER
 from app.core.deps import CurrentUser, client_ip, require
+from app.core.i18n import get_lang, to_source_language, track_misses
 from app.core.permissions import P
 from app.db.session import get_db
 from app.models import AIConversation, AIQueryLog
@@ -38,7 +39,16 @@ def ask(body: AskIn, db: Session = Depends(get_db), current: CurrentUser = Depen
     wait = LIMITER.check(current.id)
     if wait:
         raise HTTPException(429, f"Слишком много вопросов подряд. Повторите через {wait} с.", headers={"Retry-After": str(wait)})
-    return handle(db, current, body.question, body.conversation_id, body.length, body.skill)
+    lang = get_lang()
+    # The local NLU understands Russian. In the Kazakh UI, suggested/follow-up questions arrive in Kazakh and are mapped
+    # back to their Russian source wording; the answer is then composed in Russian and translated phrase by phrase.
+    question = to_source_language(body.question) if lang == "kk" else body.question
+    misses = track_misses()
+    result = handle(db, current, question, body.conversation_id, body.length, body.skill)
+    if lang != "ru" and isinstance(result, dict):
+        # honest flag for the UI: some generated sentences have no Kazakh template yet and are shown in Russian
+        result["language"] = {"requested": lang, "complete": not misses, "untranslated_phrases": len(misses)}
+    return result
 
 
 @router.get("/status", summary="Режим работы, доступные возможности и стартовые вопросы")

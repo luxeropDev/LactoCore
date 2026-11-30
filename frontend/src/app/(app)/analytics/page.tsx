@@ -12,6 +12,7 @@ import { useApi } from "@/hooks/useApi";
 import { download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cx, fmtDate, fmtDateTime, fmtMonth, fmtNum } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 type A = {
   as_of: string;
@@ -40,6 +41,7 @@ function Section({ title, sub, children, className }: { title: string; sub?: str
 }
 
 function Inner() {
+  const { t } = useI18n();
   const sp = useSearchParams();
   const router = useRouter();
   const { can } = useAuth();
@@ -50,12 +52,12 @@ function Inner() {
   return (
     <div className="anim-fade-up">
       <PageHeader
-        title="Аналитика стада"
-        description={d ? `Показатели рассчитаны по записям базы данных на ${fmtDate(d.as_of)}.` : "Загрузка…"}
+        title={t("Аналитика стада")}
+        description={d ? t("Показатели рассчитаны по записям базы данных на {as_of}.", { as_of: fmtDate(d.as_of) }) : t("Загрузка…")}
         actions={
           d && (
-            <select className="input w-auto" value={year} onChange={(e) => setYear(e.target.value)} aria-label="Год">
-              <option value="">Весь период</option>
+            <select className="input w-auto" value={year} onChange={(e) => setYear(e.target.value)} aria-label={t("Год")}>
+              <option value="">{t("Весь период")}</option>
               {d.years.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -69,13 +71,13 @@ function Inner() {
         value={tab}
         onChange={(t) => router.replace(`/analytics?tab=${t}`, { scroll: false })}
         tabs={[
-          { value: "herd", label: "Структура" },
-          { value: "repro", label: "Воспроизводство" },
-          { value: "calvings", label: "Отёлы" },
-          { value: "milk", label: "Продуктивность" },
-          { value: "vet", label: "Ветеринария", hidden: !can("veterinary:read") },
-          { value: "departures", label: "Выбытие" },
-          { value: "screening", label: "Скрининг (XAI)", hidden: !can("productivity:read") },
+          { value: "herd", label: t("Структура") },
+          { value: "repro", label: t("Воспроизводство") },
+          { value: "calvings", label: t("Отёлы") },
+          { value: "milk", label: t("Продуктивность") },
+          { value: "vet", label: t("Ветеринария"), hidden: !can("veterinary:read") },
+          { value: "departures", label: t("Выбытие") },
+          { value: "screening", label: t("Скрининг (XAI)"), hidden: !can("productivity:read") },
         ]}
       />
       <div className="mt-5">
@@ -83,34 +85,34 @@ function Inner() {
           <Skeleton className="h-[420px]" />
         ) : tab === "herd" ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Технологические группы" sub="Активное поголовье">
+            <Section title={t("Технологические группы")} sub={t("Активное поголовье")}>
               <BarList items={d.groups.map((g) => ({ label: g.name, value: g.count }))} />
             </Section>
             <div className="space-y-4">
-              <Section title="Возраст" sub="Активные животные, лет">
-                <Bars data={d.age} xKey="bucket" series={[{ key: "count", label: "Голов" }]} height={170} />
+              <Section title={t("Возраст")} sub={t("Активные животные, лет")}>
+                <Bars data={d.age} xKey="bucket" series={[{ key: "count", label: t("Голов") }]} height={170} />
               </Section>
-              <Section title="Породы" sub="Активное поголовье">
+              <Section title={t("Породы")} sub={t("Активное поголовье")}>
                 <BarList items={d.breeds.map((b) => ({ label: b.breed, value: b.count }))} color="var(--chart-2)" />
               </Section>
             </div>
           </div>
         ) : tab === "repro" ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Оплодотворяемость по годам" sub="Доля стельных среди осеменений с результатом УЗИ, %">
-              <Bars data={d.reproduction.by_year.map((r) => ({ ...r, year: String(r.year) }))} xKey="year" series={[{ key: "conception_rate", label: "Оплодотворяемость" }]} unit="%" height={210} />
+            <Section title={t("Оплодотворяемость по годам")} sub={t("Доля стельных среди осеменений с результатом УЗИ, %")}>
+              <Bars data={d.reproduction.by_year.map((r) => ({ ...r, year: String(r.year) }))} xKey="year" series={[{ key: "conception_rate", label: t("Оплодотворяемость") }]} unit="%" height={210} />
             </Section>
-            <Section title="Осеменения по годам" sub="Все зарегистрированные осеменения">
-              <Bars data={d.reproduction.by_year.map((r) => ({ ...r, year: String(r.year) }))} xKey="year" series={[{ key: "inseminations", label: "Осеменений" }]} height={210} />
+            <Section title={t("Осеменения по годам")} sub={t("Все зарегистрированные осеменения")}>
+              <Bars data={d.reproduction.by_year.map((r) => ({ ...r, year: String(r.year) }))} xKey="year" series={[{ key: "inseminations", label: t("Осеменений") }]} height={210} />
             </Section>
-            <Section title="Быки-производители" sub="Осеменения и оплодотворяемость (только с результатом УЗИ)">
+            <Section title={t("Быки-производители")} sub={t("Осеменения и оплодотворяемость (только с результатом УЗИ)")}>
               <table className="table dense">
                 <thead>
                   <tr>
-                    <th>Бык</th>
-                    <th style={{ textAlign: "right" }}>Осеменений</th>
-                    <th style={{ textAlign: "right" }}>Стельных</th>
-                    <th style={{ textAlign: "right" }}>Оплодотв., %</th>
+                    <th>{t("Бык")}</th>
+                    <th style={{ textAlign: "right" }}>{t("Осеменений")}</th>
+                    <th style={{ textAlign: "right" }}>{t("Стельных")}</th>
+                    <th style={{ textAlign: "right" }}>{t("Оплодотв., %")}</th>
                   </tr>
                 </thead>
                 <tbody className="tnum">
@@ -125,13 +127,13 @@ function Inner() {
                 </tbody>
               </table>
             </Section>
-            <Section title="Осеменаторы">
+            <Section title={t("Осеменаторы")}>
               <table className="table dense">
                 <thead>
                   <tr>
-                    <th>Осеменатор</th>
-                    <th style={{ textAlign: "right" }}>Осеменений</th>
-                    <th style={{ textAlign: "right" }}>Оплодотв., %</th>
+                    <th>{t("Осеменатор")}</th>
+                    <th style={{ textAlign: "right" }}>{t("Осеменений")}</th>
+                    <th style={{ textAlign: "right" }}>{t("Оплодотв., %")}</th>
                   </tr>
                 </thead>
                 <tbody className="tnum">
@@ -144,66 +146,66 @@ function Inner() {
                   ))}
                 </tbody>
               </table>
-              <p className="mt-3 text-[12px] text-ink-3">Различия между быками и осеменаторами — описательная статистика без поправки на сезон, возраст и лактацию.</p>
+              <p className="mt-3 text-[12px] text-ink-3">{t("Различия между быками и осеменаторами — описательная статистика без поправки на сезон, возраст и лактацию.")}</p>
             </Section>
           </div>
         ) : tab === "calvings" ? (
           <div className="grid gap-4 lg:grid-cols-3">
-            <Section title="Отёлы по месяцам" sub="Все отёлы и отёлы с осложнениями" className="lg:col-span-2">
-              <Bars data={d.calvings.monthly} xKey="month" xFormat={fmtMonth} series={[{ key: "calvings", label: "Отёлов" }, { key: "complicated", label: "С осложнениями", color: "var(--chart-3)" }]} height={240} />
+            <Section title={t("Отёлы по месяцам")} sub={t("Все отёлы и отёлы с осложнениями")} className="lg:col-span-2">
+              <Bars data={d.calvings.monthly} xKey="month" xFormat={fmtMonth} series={[{ key: "calvings", label: t("Отёлов") }, { key: "complicated", label: t("С осложнениями"), color: "var(--chart-3)" }]} height={240} />
             </Section>
             <div className="space-y-4">
-              <Section title="Ход отёла">
+              <Section title={t("Ход отёла")}>
                 <BarList items={d.calvings.course.map((c) => ({ label: c.label, value: c.count }))} />
               </Section>
-              <Section title="Приплод">
-                <BarList items={d.calvings.calf_sex.map((c) => ({ label: `${c.label} (живых ${c.alive})`, value: c.count }))} color="var(--chart-2)" />
+              <Section title={t("Приплод")}>
+                <BarList items={d.calvings.calf_sex.map((c) => ({ label: t("{label} (живых {alive})", { label: c.label, alive: c.alive }), value: c.count }))} color="var(--chart-2)" />
               </Section>
             </div>
           </div>
         ) : tab === "milk" ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Средний удой по месяцам" sub="кг на контрольную дойку">
-              <TrendChart data={d.productivity.monthly} dataKey="avg_milk" label="Удой" unit="кг" height={220} />
+            <Section title={t("Средний удой по месяцам")} sub={t("кг на контрольную дойку")}>
+              <TrendChart data={d.productivity.monthly} dataKey="avg_milk" label={t("Удой")} unit={t("кг")} height={220} />
             </Section>
-            <Section title="Лактационная кривая" sub="Средний удой по дням лактации (интервалы 30 дней), кг">
-              <TrendChart data={d.productivity.lactation_curve.map((x) => ({ ...x, d: `${x.dim}–${x.dim + 29}` }))} xKey="d" dataKey="avg_milk" label="Удой" unit="кг" height={220} area={false} />
+            <Section title={t("Лактационная кривая")} sub={t("Средний удой по дням лактации (интервалы 30 дней), кг")}>
+              <TrendChart data={d.productivity.lactation_curve.map((x) => ({ ...x, d: `${x.dim}–${x.dim + 29}` }))} xKey="d" dataKey="avg_milk" label={t("Удой")} unit={t("кг")} height={220} area={false} />
             </Section>
-            <Section title="Удой по номеру лактации" sub="кг на контрольную дойку">
-              <Bars data={d.productivity.by_lactation.map((x) => ({ ...x, l: `${x.lactation}-я` }))} xKey="l" series={[{ key: "avg_milk", label: "Удой" }]} unit="кг" height={200} />
+            <Section title={t("Удой по номеру лактации")} sub={t("кг на контрольную дойку")}>
+              <Bars data={d.productivity.by_lactation.map((x) => ({ ...x, l: t("{lactation}-я", { lactation: x.lactation }) }))} xKey="l" series={[{ key: "avg_milk", label: t("Удой") }]} unit={t("кг")} height={200} />
             </Section>
-            <Section title="СОМК по месяцам" sub="Средний уровень, тыс./мл">
-              <TrendChart data={d.productivity.monthly} dataKey="avg_scc" label="СОМК" unit="тыс./мл" digits={0} height={200} area={false} reference={{ y: 200, label: "200" }} />
+            <Section title={t("СОМК по месяцам")} sub={t("Средний уровень, тыс./мл")}>
+              <TrendChart data={d.productivity.monthly} dataKey="avg_scc" label={t("СОМК")} unit={t("тыс./мл")} digits={0} height={200} area={false} reference={{ y: 200, label: "200" }} />
             </Section>
           </div>
         ) : tab === "vet" && d.veterinary ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Случаи по категориям" sub="Записи ветжурнала">
+            <Section title={t("Случаи по категориям")} sub={t("Записи ветжурнала")}>
               <BarList items={d.veterinary.by_category.map((c) => ({ label: c.label, value: c.count }))} color="var(--chart-3)" />
             </Section>
-            <Section title="Частые диагнозы">
+            <Section title={t("Частые диагнозы")}>
               <BarList items={d.veterinary.top_diagnoses.map((c) => ({ label: c.diagnosis, value: c.count }))} color="var(--chart-3)" />
             </Section>
-            <Section title="Обращения по месяцам" className="lg:col-span-2">
-              <Bars data={d.veterinary.monthly} xKey="month" xFormat={fmtMonth} series={[{ key: "count", label: "Записей", color: "var(--chart-3)" }]} height={200} />
+            <Section title={t("Обращения по месяцам")} className="lg:col-span-2">
+              <Bars data={d.veterinary.monthly} xKey="month" xFormat={fmtMonth} series={[{ key: "count", label: t("Записей"), color: "var(--chart-3)" }]} height={200} />
             </Section>
           </div>
         ) : tab === "departures" ? (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Выбытие по годам">
+            <Section title={t("Выбытие по годам")}>
               <Bars
                 data={d.departures.by_year.map((x) => ({ ...x, year: String(x.year) }))}
                 xKey="year"
                 stacked
                 series={[
-                  { key: "sold", label: "Продажа" },
-                  { key: "culled", label: "Выбраковка" },
-                  { key: "dead", label: "Падёж", color: "var(--crit)" },
+                  { key: "sold", label: t("Продажа") },
+                  { key: "culled", label: t("Выбраковка") },
+                  { key: "dead", label: t("Падёж"), color: "var(--crit)" },
                 ]}
                 height={240}
               />
             </Section>
-            <Section title="Причины выбраковки и падежа">
+            <Section title={t("Причины выбраковки и падежа")}>
               <BarList items={d.departures.reasons.map((r) => ({ label: r.reason, value: r.count }))} color="var(--chart-3)" />
             </Section>
           </div>
@@ -245,6 +247,7 @@ type Screen = {
 };
 
 function Screening() {
+  const { t } = useI18n();
   const [level, setLevel] = useState<"medium" | "high">("medium");
   const { data, error, reload } = useApi<Screen>(`/api/herd/screening?level=${level}`, { keepPrevious: true });
   const [openRow, setOpenRow] = useState<number | null>(null);
@@ -255,13 +258,13 @@ function Screening() {
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4">
           <div>
-            <h3 className="section-title">Скрининг здоровья вымени и продуктивности</h3>
+            <h3 className="section-title">{t("Скрининг здоровья вымени и продуктивности")}</h3>
             <p className="text-[12.5px] text-ink-3">
-              Проанализировано {data.analysed} коров · {data.window} · расчёт {fmtDateTime(data.performed_at)}
+              {t("Проанализировано {analysed} коров · {window} · расчёт {performed_at}", { analysed: data.analysed, window: data.window, performed_at: fmtDateTime(data.performed_at) })}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Seg value={level} onChange={setLevel} options={[{ value: "medium", label: `Средний+ (${(data.counts.high || 0) + (data.counts.medium || 0)})` }, { value: "high", label: `Высокий (${data.counts.high || 0})` }]} />
+            <Seg value={level} onChange={setLevel} options={[{ value: "medium", label: t("Средний+ ({v})", { v: (data.counts.high || 0) + (data.counts.medium || 0) }) }, { value: "high", label: t("Высокий ({v})", { v: data.counts.high || 0 }) }]} />
             <button className="btn btn-secondary btn-sm" onClick={() => download("/api/reports/screening", "screening.pdf")}>
               <FileDown size={14} /> PDF
             </button>
@@ -274,37 +277,37 @@ function Screening() {
                 <span className={cx("tnum flex size-10 shrink-0 items-center justify-center rounded-xl text-[14px] font-semibold", i.level === "high" ? "bg-crit-soft text-crit" : "bg-warn-soft text-warn")}>{i.score}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13.5px] font-medium">
-                    № {i.animal?.inventory_number} · {i.animal?.name || "без клички"} <span className="font-normal text-ink-3">· {i.animal?.group}</span>
+                    № {i.animal?.inventory_number} · {i.animal?.name || t("без клички")} <span className="font-normal text-ink-3">· {i.animal?.group}</span>
                   </span>
                   <span className="block truncate text-[12px] text-ink-2">{i.contributions.map((c) => c.label.split(" (")[0]).join(" · ")}</span>
                 </span>
                 <span className="tnum hidden text-right text-[12px] text-ink-3 sm:block">
-                  СОМК {fmtNum(i.last_test.scc_thousand)} · {fmtNum(i.last_test.milk_kg, 1)} кг
+                  {t("СОМК {scc_thousand} · {milk_kg} кг", { scc_thousand: fmtNum(i.last_test.scc_thousand), milk_kg: fmtNum(i.last_test.milk_kg, 1) })}
                   <br />
                   {fmtDate(i.last_test.date)}
                 </span>
               </button>
               {openRow === i.animal_id && (
                 <div className="anim-fade bg-surface-2 px-4 pb-4 pl-[72px]">
-                  <div className="eyebrow pt-3 pb-2">Почему животное отмечено</div>
+                  <div className="eyebrow pt-3 pb-2">{t("Почему животное отмечено")}</div>
                   <ul className="space-y-1.5">
                     {i.contributions.map((c) => (
                       <li key={c.code} className="flex items-start gap-3 text-[13px]">
                         <span className="tnum w-9 shrink-0 font-semibold text-ink">+{c.points}</span>
                         <span>
                           <span className="font-medium">{c.label}</span>
-                          <span className="block text-[12.5px] text-ink-2">Значения: {c.evidence}</span>
+                          <span className="block text-[12.5px] text-ink-2">{t("Значения: {evidence}", { evidence: c.evidence })}</span>
                         </span>
                       </li>
                     ))}
                   </ul>
                   <div className="mt-3 flex items-center justify-between text-[12px] text-ink-3">
                     <span>
-                      Использовано контрольных доек текущей лактации: {i.history_used}; лактация {i.last_test.lactation ?? "—"}, DIM {i.last_test.dim ?? "—"}
+                      {t("Использовано контрольных доек текущей лактации: {history_used}; лактация", { history_used: i.history_used })}{" "}{i.last_test.lactation ?? "—"}, DIM {i.last_test.dim ?? "—"}
                     </span>
                     {i.animal && (
                       <Link href={`/animals/${i.animal.id}?tab=productivity`} className="btn btn-secondary btn-sm">
-                        Паспорт
+                        {t("Паспорт")}
                       </Link>
                     )}
                   </div>
@@ -316,14 +319,14 @@ function Screening() {
       </div>
       <aside className="space-y-4">
         <div className="card card-pad">
-          <Pill tone="info">Правила, а не обученная модель</Pill>
+          <Pill tone="info">{t("Правила, а не обученная модель")}</Pill>
           <p className="mt-3 text-[13px] text-ink-2">{data.disclaimer}</p>
           <p className="mt-2 text-[12.5px] text-ink-3">
-            В данных нет подтверждённых исходов (например, лабораторно подтверждённых маститов), поэтому обучение модели потребовало бы выдуманных меток. Вместо этого используется прозрачная балльная шкала. {data.version}.
+            {t("В данных нет подтверждённых исходов (например, лабораторно подтверждённых маститов), поэтому обучение модели потребовало бы выдуманных меток. Вместо этого используется прозрачная балльная шкала. {version}.", { version: data.version })}
           </p>
         </div>
         <div className="card card-pad">
-          <h3 className="section-title">Правила и баллы</h3>
+          <h3 className="section-title">{t("Правила и баллы")}</h3>
           <ul className="mt-3 space-y-3">
             {data.rules.map((r) => (
               <li key={r.code} className="text-[12.5px]">
@@ -335,7 +338,7 @@ function Screening() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 border-t border-line pt-3 text-[12px] text-ink-3">Уровень: ≥ 50 — высокий, 25–49 — средний. Максимум 100.</p>
+          <p className="mt-3 border-t border-line pt-3 text-[12px] text-ink-3">{t("Уровень: ≥ 50 — высокий, 25–49 — средний. Максимум 100.")}</p>
         </div>
       </aside>
     </div>

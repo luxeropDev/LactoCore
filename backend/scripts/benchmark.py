@@ -3,7 +3,7 @@
 Never point this at a farm database: it creates the schema in the target database, loads synthetic
 data and measures. The script refuses to run unless the database name contains "bench" or "test".
 
-    DATABASE_URL=postgresql+psycopg://boviid@localhost:5433/lactocore_bench python -m scripts.benchmark --animals 15000
+    DATABASE_URL=postgresql+psycopg://lactocore@localhost:5433/lactocore_bench python -m scripts.benchmark --animals 15000
 
 Results are printed as JSON and written to ``scripts/benchmark-results.json``.
 """
@@ -115,7 +115,7 @@ def main() -> None:
         print(json.dumps(res["dataset"]), flush=True)
     aid = db.scalar(select(func.min(Animal.id)))
     c = TestClient(app)
-    tok = c.post("/api/auth/login", json={"username": "manager", "password": "BoviID2026!"}).json()["access_token"]
+    tok = c.post("/api/auth/login", json={"username": "manager", "password": "LactoCore2026!"}).json()["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
     api = {}
     print("API latency:", flush=True)

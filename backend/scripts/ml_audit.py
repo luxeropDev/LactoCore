@@ -4,7 +4,7 @@ Nothing is registered, deployed or written to the database; artifacts are not sa
 check a model against the current data before training it from the UI, or to reproduce the
 numbers quoted in docs/ML_AUDIT.md.
 
-    DATABASE_URL=postgresql+psycopg://boviid@localhost:5433/lactocore_demo python -m scripts.ml_audit [--json out.json]
+    DATABASE_URL=postgresql+psycopg://lactocore@localhost:5433/lactocore_demo python -m scripts.ml_audit [--json out.json]
 """
 from __future__ import annotations
 

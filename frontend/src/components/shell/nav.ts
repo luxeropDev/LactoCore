@@ -21,54 +21,55 @@ import {
   TableProperties,
   Dna,
 } from "lucide-react";
+import { msg } from "@/i18n";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon; perm?: string };
 export type NavGroup = { label: string; items: NavItem[] };
 
 export const NAV: NavGroup[] = [
   {
-    label: "Обзор",
+    label: msg("Обзор"),
     items: [
-      { href: "/dashboard", label: "Главная", icon: LayoutDashboard, perm: "dashboard:read" },
-      { href: "/tasks", label: "Задачи на сегодня", icon: ListChecks, perm: "tasks:read" },
-      { href: "/animals", label: "Реестр животных", icon: TableProperties, perm: "animals:read" },
-      { href: "/passports", label: "Цифровые паспорта", icon: ScanLine, perm: "animals:read" },
+      { href: "/dashboard", label: msg("Главная"), icon: LayoutDashboard, perm: "dashboard:read" },
+      { href: "/tasks", label: msg("Задачи на сегодня"), icon: ListChecks, perm: "tasks:read" },
+      { href: "/animals", label: msg("Реестр животных"), icon: TableProperties, perm: "animals:read" },
+      { href: "/passports", label: msg("Цифровые паспорта"), icon: ScanLine, perm: "animals:read" },
     ],
   },
   {
-    label: "Учёт",
+    label: msg("Учёт"),
     items: [
-      { href: "/reproduction", label: "Воспроизводство", icon: Dna, perm: "reproduction:read" },
-      { href: "/calvings", label: "Отёлы", icon: Baby, perm: "calvings:read" },
-      { href: "/productivity", label: "Продуктивность", icon: Milk, perm: "productivity:read" },
-      { href: "/movements", label: "Перемещения", icon: ArrowLeftRight, perm: "movements:read" },
-      { href: "/departures", label: "Выбытие", icon: LogOut, perm: "departures:read" },
+      { href: "/reproduction", label: msg("Воспроизводство"), icon: Dna, perm: "reproduction:read" },
+      { href: "/calvings", label: msg("Отёлы"), icon: Baby, perm: "calvings:read" },
+      { href: "/productivity", label: msg("Продуктивность"), icon: Milk, perm: "productivity:read" },
+      { href: "/movements", label: msg("Перемещения"), icon: ArrowLeftRight, perm: "movements:read" },
+      { href: "/departures", label: msg("Выбытие"), icon: LogOut, perm: "departures:read" },
     ],
   },
   {
-    label: "Ветеринария",
+    label: msg("Ветеринария"),
     items: [
-      { href: "/veterinary", label: "Ветжурнал", icon: HeartPulse, perm: "veterinary:read" },
-      { href: "/vet-events", label: "Ветмероприятия", icon: Syringe, perm: "vet_events:read" },
-      { href: "/milk-safety", label: "Безопасность молока", icon: ShieldAlert, perm: "restrictions:read" },
+      { href: "/veterinary", label: msg("Ветжурнал"), icon: HeartPulse, perm: "veterinary:read" },
+      { href: "/vet-events", label: msg("Ветмероприятия"), icon: Syringe, perm: "vet_events:read" },
+      { href: "/milk-safety", label: msg("Безопасность молока"), icon: ShieldAlert, perm: "restrictions:read" },
     ],
   },
   {
-    label: "Аналитика",
+    label: msg("Аналитика"),
     items: [
-      { href: "/analytics", label: "Аналитика стада", icon: BarChart3, perm: "analytics:read" },
-      { href: "/ml", label: "ML-платформа", icon: Brain, perm: "ml:read" },
-      { href: "/quality", label: "Контроль данных", icon: ShieldCheck, perm: "quality:read" },
-      { href: "/assistant", label: "AI-ассистент", icon: Sparkles, perm: "ai:query" },
+      { href: "/analytics", label: msg("Аналитика стада"), icon: BarChart3, perm: "analytics:read" },
+      { href: "/ml", label: msg("ML-платформа"), icon: Brain, perm: "ml:read" },
+      { href: "/quality", label: msg("Контроль данных"), icon: ShieldCheck, perm: "quality:read" },
+      { href: "/assistant", label: msg("AI-ассистент"), icon: Sparkles, perm: "ai:query" },
     ],
   },
   {
-    label: "Система",
+    label: msg("Система"),
     items: [
-      { href: "/import", label: "Импорт Excel", icon: FileSpreadsheet, perm: "import:run" },
-      { href: "/reports", label: "Отчёты", icon: FileText, perm: "reports:read" },
-      { href: "/audit", label: "Журнал аудита", icon: BookOpenCheck, perm: "audit:read" },
-      { href: "/settings", label: "Настройки", icon: Settings },
+      { href: "/import", label: msg("Импорт Excel"), icon: FileSpreadsheet, perm: "import:run" },
+      { href: "/reports", label: msg("Отчёты"), icon: FileText, perm: "reports:read" },
+      { href: "/audit", label: msg("Журнал аудита"), icon: BookOpenCheck, perm: "audit:read" },
+      { href: "/settings", label: msg("Настройки"), icon: Settings },
     ],
   },
 ];

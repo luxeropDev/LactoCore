@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.db.session import SessionLocal
 
 pytestmark = pytest.mark.db
-PW = "BoviID2026!"
+PW = "LactoCore2026!"
 
 
 @pytest.fixture(scope="module")

@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "@/lib/format";
+import { useI18n } from "@/i18n";
 
 export function Dialog({
   open,
@@ -22,6 +23,7 @@ export function Dialog({
   footer?: React.ReactNode;
   width?: number;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -50,7 +52,7 @@ export function Dialog({
             <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
             {description && <div className="mt-1 text-[13px] text-ink-2">{description}</div>}
           </div>
-          <button data-close className="btn btn-ghost btn-sm btn-icon -mr-2" onClick={onClose} aria-label="Закрыть">
+          <button data-close className="btn btn-ghost btn-sm btn-icon -mr-2" onClick={onClose} aria-label={t("Закрыть")}>
             <X size={16} />
           </button>
         </div>

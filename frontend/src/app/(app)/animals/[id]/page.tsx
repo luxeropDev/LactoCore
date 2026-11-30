@@ -18,6 +18,7 @@ import { blobUrl, download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate } from "@/lib/format";
 import type { Passport } from "@/components/passport/types";
+import { useI18n, tData } from "@/i18n";
 
 type Tab = "overview" | "history" | "reproduction" | "calvings" | "productivity" | "health" | "movements" | "pedigree" | "ml" | "documents";
 
@@ -31,6 +32,7 @@ function Meta({ label, children }: { label: string; children: React.ReactNode })
 }
 
 function PassportInner({ id }: { id: string }) {
+  const { t } = useI18n();
   const sp = useSearchParams();
   const router = useRouter();
   const { can } = useAuth();
@@ -76,12 +78,12 @@ function PassportInner({ id }: { id: string }) {
   const active = p.status === "active";
   const female = p.sex !== "M";
   const actions = [
-    { key: "ins", label: "Осеменение", icon: Dna, show: active && female && can("reproduction:write") },
-    { key: "calving", label: "Отёл", icon: Baby, show: active && female && can("calvings:write") },
-    { key: "milk", label: "Контрольная дойка", icon: Milk, show: active && female && can("productivity:write") },
-    { key: "move", label: "Перевод", icon: ArrowLeftRight, show: active && can("movements:write") },
-    { key: "vet", label: "Ветзапись", icon: HeartPulse, show: active && can("veterinary:write") },
-    { key: "edit", label: "Изменить данные", icon: Pencil, show: can("animals:write") },
+    { key: "ins", label: t("Осеменение"), icon: Dna, show: active && female && can("reproduction:write") },
+    { key: "calving", label: t("Отёл"), icon: Baby, show: active && female && can("calvings:write") },
+    { key: "milk", label: t("Контрольная дойка"), icon: Milk, show: active && female && can("productivity:write") },
+    { key: "move", label: t("Перевод"), icon: ArrowLeftRight, show: active && can("movements:write") },
+    { key: "vet", label: t("Ветзапись"), icon: HeartPulse, show: active && can("veterinary:write") },
+    { key: "edit", label: t("Изменить данные"), icon: Pencil, show: can("animals:write") },
   ].filter((a) => a.show);
   const restriction = p.active_restrictions[0];
   const invHistory = p.identifiers.filter((i) => i.type === "inventory");
@@ -89,58 +91,58 @@ function PassportInner({ id }: { id: string }) {
   return (
     <div className="anim-fade-up">
       <button onClick={() => (window.history.length > 1 ? router.back() : router.push("/animals"))} className="mb-3 inline-flex items-center gap-1.5 text-[13px] text-ink-2 hover:text-ink">
-        <ArrowLeft size={14} /> Назад
+        <ArrowLeft size={14} />{" "}{t("Назад")}
       </button>
 
       <section className="card overflow-hidden">
         <div className="flex flex-col gap-6 p-5 sm:p-6 lg:flex-row">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="eyebrow">Цифровой паспорт</span>
-              <StatusPill status={p.status} label={p.status_label} />
+              <span className="eyebrow">{t("Цифровой паспорт")}</span>
+              <StatusPill status={p.status} label={tData(p.status_label)} />
               <InzhBadge status={p.inzh_status} />
-              {p.needs_review && <Pill tone="warn">Требует проверки</Pill>}
+              {p.needs_review && <Pill tone="warn">{t("Требует проверки")}</Pill>}
             </div>
-            <h1 className="page-title mt-2">{p.name || "Без клички"}</h1>
+            <h1 className="page-title mt-2">{p.name || t("Без клички")}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-ink-2">
-              <span className="tnum font-mono">{p.inzh || p.inzh_raw || "ИНЖ не указан"}</span>
+              <span className="tnum font-mono">{p.inzh || p.inzh_raw || t("ИНЖ не указан")}</span>
               <span className="text-ink-3">·</span>
               <span className="tnum">
-                инв. № <span className="font-semibold text-ink">{p.inventory_number}</span>
+                {t("инв. №")}{" "}<span className="font-semibold text-ink">{p.inventory_number}</span>
               </span>
               {invHistory.length > 1 && (
                 <span className="text-[12.5px] text-ink-3" title={invHistory.map((i) => `${i.value}: ${fmtDate(i.valid_from)} – ${fmtDate(i.valid_to)}`).join("\n")}>
-                  (ранее: {invHistory.filter((i) => !i.is_current).map((i) => i.value).join(", ")})
+                  {t("(ранее: {v})", { v: invHistory.filter((i) => !i.is_current).map((i) => i.value).join(", ") })}
                 </span>
               )}
             </div>
             <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-              <Meta label="Порода">{p.breed || "—"}</Meta>
-              <Meta label="Пол">{p.sex_label}</Meta>
-              <Meta label="Дата рождения">{fmtDate(p.birth_date)}</Meta>
-              <Meta label="Возраст">{p.age || "—"}</Meta>
-              <Meta label="Группа">{p.group || "—"}</Meta>
-              <Meta label="Происхождение">{p.origin_label || "—"}</Meta>
-              <Meta label="Репродуктивный статус">{p.reproductive_state?.label || "—"}</Meta>
-              <Meta label={p.departure_date ? "Дата выбытия" : "Замечаний по данным"}>{p.departure_date ? fmtDate(p.departure_date) : p.alerts.length || "нет"}</Meta>
+              <Meta label={t("Порода")}>{p.breed || "—"}</Meta>
+              <Meta label={t("Пол")}>{tData(p.sex_label)}</Meta>
+              <Meta label={t("Дата рождения")}>{fmtDate(p.birth_date)}</Meta>
+              <Meta label={t("Возраст")}>{p.age || "—"}</Meta>
+              <Meta label={t("Группа")}>{p.group || "—"}</Meta>
+              <Meta label={t("Происхождение")}>{tData(p.origin_label) || "—"}</Meta>
+              <Meta label={t("Репродуктивный статус")}>{p.reproductive_state?.label || "—"}</Meta>
+              <Meta label={p.departure_date ? t("Дата выбытия") : t("Замечаний по данным")}>{p.departure_date ? fmtDate(p.departure_date) : p.alerts.length || t("нет")}</Meta>
             </div>
           </div>
           <div className="flex shrink-0 flex-row items-start gap-4 lg:flex-col lg:items-end">
-            <button onClick={() => setTab("documents")} className="rounded-2xl bg-white p-2 ring-1 ring-line transition-opacity hover:opacity-90" title="QR-код паспорта (белый фон нужен для сканирования)">
+            <button onClick={() => setTab("documents")} className="rounded-2xl bg-white p-2 ring-1 ring-line transition-opacity hover:opacity-90" title={t("QR-код паспорта (белый фон нужен для сканирования)")}>
               {/* eslint-disable-next-line @next/next/no-img-element -- QR is an in-memory blob URL from an authenticated request; next/image cannot optimise it */}
-              {qr ? <img src={qr} alt="QR-код паспорта" className="size-[104px]" /> : <div className="skeleton size-[104px]" />}
+              {qr ? <img src={qr} alt={t("QR-код паспорта")} className="size-[104px]" /> : <div className="skeleton size-[104px]" />}
             </button>
             <div className="flex flex-wrap gap-2 lg:justify-end">
               <button
                 className="btn btn-secondary btn-sm"
-                onClick={() => download(`/api/animals/${id}/passport.pdf`, "passport.pdf").catch((e) => toast({ kind: "error", title: "Ошибка PDF", text: e.message }))}
+                onClick={() => download(`/api/animals/${id}/passport.pdf`, "passport.pdf").catch((e) => toast({ kind: "error", title: t("Ошибка PDF"), text: e.message }))}
               >
                 <FileDown size={14} /> PDF
               </button>
               {actions.length > 0 && (
                 <div className="relative" ref={menuRef}>
                   <button className="btn btn-primary btn-sm" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
-                    Действия <MoreHorizontal size={14} />
+                    {t("Действия")}{" "}<MoreHorizontal size={14} />
                   </button>
                   {menu && (
                     <div className="popover anim-pop absolute right-0 z-30 mt-1.5 w-56 p-1.5">
@@ -168,13 +170,13 @@ function PassportInner({ id }: { id: string }) {
           <div className="flex items-center gap-3 border-t border-warn/25 bg-warn-soft px-6 py-3 text-[13.5px]">
             <ShieldAlert size={18} className="shrink-0 text-warn" />
             <div className="min-w-0 flex-1">
-              <span className="font-semibold text-warn">Молоко не направлять в общий сбор.</span>{" "}
+              <span className="font-semibold text-warn">{t("Молоко не направлять в общий сбор.")}</span>{" "}
               <span className="text-ink-2">
-                {restriction.medication} · с {fmtDate(restriction.start_date)} {restriction.end_date ? `по ${fmtDate(restriction.end_date)}` : "срок не подтверждён — до решения ветврача"} · {restriction.created_by}
+                {t("{medication} · с {start_date}", { medication: restriction.medication, start_date: fmtDate(restriction.start_date) })}{" "}{restriction.end_date ? t("по {end_date}", { end_date: fmtDate(restriction.end_date) }) : t("срок не подтверждён — до решения ветврача")} · {restriction.created_by}
               </span>
             </div>
             <Link href="/milk-safety" className="btn btn-ghost btn-sm shrink-0">
-              Подробнее
+              {t("Подробнее")}
             </Link>
           </div>
         )}
@@ -185,16 +187,16 @@ function PassportInner({ id }: { id: string }) {
         value={tab}
         onChange={setTab}
         tabs={[
-          { value: "overview", label: "Обзор" },
-          { value: "history", label: "История" },
-          { value: "reproduction", label: "Воспроизводство", count: p.counts.inseminations, hidden: !can("reproduction:read") || p.sex === "M" },
-          { value: "calvings", label: "Отёлы", count: p.counts.calvings, hidden: !can("calvings:read") || p.sex === "M" },
-          { value: "productivity", label: "Продуктивность", count: p.counts.milk_tests, hidden: !can("productivity:read") || p.sex === "M" },
-          { value: "health", label: "Здоровье", count: p.counts.vet_records },
-          { value: "movements", label: "Перемещения", count: p.counts.movements },
-          { value: "pedigree", label: "Генеалогия", hidden: !can("pedigree:read") },
-          { value: "ml", label: "ML-анализ", hidden: !can("ml:read") || p.sex === "M" },
-          { value: "documents", label: "Документы" },
+          { value: "overview", label: t("Обзор") },
+          { value: "history", label: t("История") },
+          { value: "reproduction", label: t("Воспроизводство"), count: p.counts.inseminations, hidden: !can("reproduction:read") || p.sex === "M" },
+          { value: "calvings", label: t("Отёлы"), count: p.counts.calvings, hidden: !can("calvings:read") || p.sex === "M" },
+          { value: "productivity", label: t("Продуктивность"), count: p.counts.milk_tests, hidden: !can("productivity:read") || p.sex === "M" },
+          { value: "health", label: t("Здоровье"), count: p.counts.vet_records },
+          { value: "movements", label: t("Перемещения"), count: p.counts.movements },
+          { value: "pedigree", label: t("Генеалогия"), hidden: !can("pedigree:read") },
+          { value: "ml", label: t("ML-анализ"), hidden: !can("ml:read") || p.sex === "M" },
+          { value: "documents", label: t("Документы") },
         ]}
       />
       <div className="mt-5" key={`${tab}-${version}`}>

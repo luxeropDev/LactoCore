@@ -45,7 +45,7 @@ from app.models import (
     VeterinaryRecord,
 )
 
-log = logging.getLogger("boviid.etl")
+log = logging.getLogger("lactocore.etl")
 TODAY = farm_today
 
 
