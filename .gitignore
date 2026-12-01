@@ -12,3 +12,5 @@ data/*.xlsx
 .claude/settings.local.json
 backups/
 backend/data/ml/
+*.bak
+.claude/launch.json

@@ -55,6 +55,8 @@ def test_localize_skips_user_data_and_identifiers():
                          "group": "Сухостой", "items": [{"label": "Удой, кг"}]}, "kk")
     assert out["status_label"] == "Табында" and out["group"] == "Суалу кезеңі" and out["items"][0]["label"] == "Сауым, кг"
     assert out["name"] == "Сухостой" and out["notes"] == "В стаде" and out["inventory_number"] == "1027"
+    # a skip-key protects strings only: the nested user object of /api/auth responses is still localized
+    assert i18n.localize({"user": {"username": "vet", "role_labels": ["Ветврач"]}}, "kk")["user"] == {"username": "vet", "role_labels": ["Ветеринар дәрігер"]}
 
 
 def test_kazakh_suggestion_maps_back_to_russian_source():

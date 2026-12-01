@@ -154,7 +154,9 @@ def localize(obj: Any, lang: str | None = None, key: str | None = None) -> Any:
     if isinstance(obj, list):
         return [localize(x, lang, key) for x in obj]
     if isinstance(obj, dict):
-        return {k: (v if k in SKIP_KEYS else localize(v, lang, k if isinstance(k, str) else key)) for k, v in obj.items()}
+        # skip-keys protect string values (names, identifiers); nested objects under such keys are still localized
+        return {k: (v if k in SKIP_KEYS and isinstance(v, str) else localize(v, lang, k if isinstance(k, str) else key))
+                for k, v in obj.items()}
     return obj
 
 
